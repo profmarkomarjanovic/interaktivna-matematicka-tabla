@@ -15,6 +15,7 @@ import {
   zoomAtScreenPoint,
 } from '../geometry';
 import { resolveKeyAction } from '../keyboard';
+import { formatKeyEventToCombo } from '../shortcuts';
 import { Camera, CircleObj, FreehandObj, PolygonObj, RectangleObj, SegmentObj, TextObj } from '../types';
 import { ApiMathRecognizer, LocalMathRecognizer } from '../../services/mathRecognizer';
 
@@ -248,5 +249,44 @@ describe('MathRecognizer (Ink-to-Math Sigma)', () => {
     const apiRec = new ApiMathRecognizer();
     const res = await apiRec.recognize([stroke]);
     expect(res.latex).toBe('-');
+  });
+});
+
+describe('Radial Menu & Custom Shortcuts', () => {
+  const idleCtx = {
+    isEditingText: false,
+    isModalOpen: false,
+    hasSelection: false,
+    isDrawingPolygon: false,
+    activeElementEditable: false,
+  };
+
+  it('formats key events to canonical shortcut combos and ignores bare modifiers', () => {
+    expect(formatKeyEventToCombo({ key: 'Control', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false })).toBeNull();
+    expect(formatKeyEventToCombo({ key: 'q', ctrlKey: false, metaKey: false, altKey: true, shiftKey: false })).toBe('Alt+Q');
+    expect(formatKeyEventToCombo({ key: 'F2', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false })).toBe('F2');
+  });
+
+  it('triggers open-radial-menu and custom tool bindings', () => {
+    expect(
+      resolveKeyAction(
+        { key: 'q', ctrlKey: false, metaKey: false, altKey: true, shiftKey: false },
+        idleCtx
+      )
+    ).toEqual({ type: 'open-radial-menu' });
+
+    expect(
+      resolveKeyAction(
+        { key: 'F2', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false },
+        { ...idleCtx, customBindings: { 'radial-menu': 'F2', 'tool:pen': 'F3' } }
+      )
+    ).toEqual({ type: 'open-radial-menu' });
+
+    expect(
+      resolveKeyAction(
+        { key: 'F3', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false },
+        { ...idleCtx, customBindings: { 'radial-menu': 'F2', 'tool:pen': 'F3' } }
+      )
+    ).toEqual({ type: 'tool', tool: 'pen' });
   });
 });

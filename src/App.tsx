@@ -107,12 +107,18 @@ import {
 } from './board/types';
 import { formatSrNumber, ScriptType, translations } from './i18n';
 import { defaultMathRecognizer } from './services/mathRecognizer';
+import {
+  loadShortcutSettings,
+  saveShortcutSettings,
+  ShortcutSettings,
+} from './board/shortcuts';
 import { ContextMenu } from './tools/ContextMenu';
 import { FloatingContextBar } from './tools/FloatingContextBar';
 import { ImageBgRemovalModal } from './tools/ImageBgRemovalModal';
 import { InlineEditorState, InlineTextEditor } from './tools/InlineTextEditor';
 import { InstrumentsOverlay } from './tools/InstrumentsOverlay';
 import { KatexOverlay } from './tools/KatexOverlay';
+import { RadialMenu } from './tools/RadialMenu';
 import { ShortcutsModal } from './tools/ShortcutsModal';
 
 const STORAGE_KEY = 'interaktivna-matematicka-tabla-v1';
@@ -234,6 +240,17 @@ export function App() {
   const [inlineEditor, setInlineEditor] = useState<InlineEditorState | null>(null);
   const inlineEditorValueRef = useRef<string>('');
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+  const [radialMenu, setRadialMenu] = useState<{ x: number; y: number } | null>(null);
+  const [shortcutSettings, setShortcutSettings] = useState<ShortcutSettings>(() => loadShortcutSettings());
+  const lastPointerClientRef = useRef<Vec2>({
+    x: typeof window !== 'undefined' ? window.innerWidth / 2 : 400,
+    y: typeof window !== 'undefined' ? window.innerHeight / 2 : 300,
+  });
+
+  const handleChangeShortcutSettings = useCallback((next: ShortcutSettings) => {
+    setShortcutSettings(next);
+    saveShortcutSettings(next);
+  }, []);
 
   useEffect(() => {
     inlineEditorValueRef.current = inlineEditor ? inlineEditor.initialValue : '';
@@ -513,10 +530,11 @@ export function App() {
 
       const action = resolveKeyAction(e, {
         isEditingText: Boolean(inlineEditor),
-        isModalOpen: showAbout,
+        isModalOpen: showAbout || showShortcuts,
         hasSelection: selectedIds.length > 0,
         isDrawingPolygon: polygonPts.length > 0,
         activeElementEditable: isEditableElement(document.activeElement),
+        customBindings: shortcutSettings.bindings,
       });
 
       if (action.type === 'none') return;
@@ -603,6 +621,12 @@ export function App() {
         case 'math-convert-or-open':
           void handleConvertToFormula();
           break;
+        case 'open-radial-menu':
+          setContextMenu(null);
+          setRadialMenu((prev) =>
+            prev ? null : { x: lastPointerClientRef.current.x, y: lastPointerClientRef.current.y }
+          );
+          break;
         case 'toggle-shortcuts':
           setShowShortcuts((s) => !s);
           break;
@@ -631,6 +655,8 @@ export function App() {
   }, [
     inlineEditor,
     showAbout,
+    showShortcuts,
+    shortcutSettings.bindings,
     selectedIds,
     polygonPts.length,
     hasPointerHovered,
@@ -896,7 +922,9 @@ export function App() {
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    lastPointerClientRef.current = { x: e.clientX, y: e.clientY };
     setContextMenu(null);
+    setRadialMenu(null);
 
     if (e.pointerType === 'pen') {
       if (!xenxDetected) setXenxDetected(true);
@@ -912,7 +940,24 @@ export function App() {
       return;
     }
 
-    // Panning: Middle mouse, Space+drag, Pan tool, or Pen barrel button
+    // Pen barrel button (buttons === 2): configurable between Radial Menu and Pan
+    if (e.pointerType === 'pen' && e.buttons === 2) {
+      if (shortcutSettings.penButtonAction === 'radial-always') {
+        setRadialMenu({ x: e.clientX, y: e.clientY });
+        return;
+      }
+      if (shortcutSettings.penButtonAction === 'radial-empty') {
+        if (selectedIds.length > 0) {
+          setContextMenu({ x: e.clientX, y: e.clientY });
+        } else {
+          setRadialMenu({ x: e.clientX, y: e.clientY });
+        }
+        return;
+      }
+      // 'pan' falls through to panning below
+    }
+
+    // Panning: Middle mouse, Space+drag, Pan tool, or Pen barrel button (when set to 'pan')
     if (
       e.button === 1 ||
       isSpaceDownRef.current ||
@@ -1189,6 +1234,7 @@ export function App() {
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    lastPointerClientRef.current = { x: e.clientX, y: e.clientY };
     if (e.pointerType === 'pen' && !xenxDetected) setXenxDetected(true);
     if (palmRejection && e.pointerType === 'touch') return;
 
@@ -2367,8 +2413,15 @@ export function App() {
             onWheel={handleWheel}
             onContextMenu={(e) => {
               e.preventDefault();
-              if (selectedIds.length > 0) {
+              if (shortcutSettings.penButtonAction === 'radial-always') {
+                setContextMenu(null);
+                setRadialMenu({ x: e.clientX, y: e.clientY });
+              } else if (selectedIds.length > 0) {
+                setRadialMenu(null);
                 setContextMenu({ x: e.clientX, y: e.clientY });
+              } else if (shortcutSettings.penButtonAction === 'radial-empty') {
+                setContextMenu(null);
+                setRadialMenu({ x: e.clientX, y: e.clientY });
               }
             }}
             className={`w-full h-full block ${
@@ -2454,6 +2507,31 @@ export function App() {
               }}
               onDuplicate={handleDuplicateSelected}
               onDelete={handleDeleteSelected}
+            />
+          )}
+
+          {/* Radial Quick-Selection Menu (Pen button / Right-click / Shortcut) */}
+          {radialMenu && (
+            <RadialMenu
+              x={radialMenu.x}
+              y={radialMenu.y}
+              activeTool={tool}
+              activeColor={color}
+              colors={COLORS}
+              hasSelection={selectedIds.length > 0}
+              hasInkSelection={selectedObjects.some((o) => o.type === 'freehand')}
+              canUndo={undoStack.length > 0}
+              canRedo={redoStack.length > 0}
+              t={t}
+              onSelectTool={switchTool}
+              onSelectColor={setColor}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
+              onDuplicate={handleDuplicateSelected}
+              onDelete={handleDeleteSelected}
+              onConvertToFormula={() => void handleConvertToFormula()}
+              onOpenShortcuts={() => setShowShortcuts(true)}
+              onClose={() => setRadialMenu(null)}
             />
           )}
 
@@ -2813,7 +2891,12 @@ export function App() {
 
       {/* SHORTCUTS CHEAT-SHEET */}
       {showShortcuts && (
-        <ShortcutsModal t={t} onClose={() => setShowShortcuts(false)} />
+        <ShortcutsModal
+          t={t}
+          settings={shortcutSettings}
+          onChangeSettings={handleChangeShortcutSettings}
+          onClose={() => setShowShortcuts(false)}
+        />
       )}
 
       {/* ABOUT MODAL */}

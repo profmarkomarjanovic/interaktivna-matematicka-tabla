@@ -1,4 +1,5 @@
 import { ToolType } from './types';
+import { matchesCombo, ShortcutActionId, shortcutActionToTool } from './shortcuts';
 
 export interface KeyAction {
   type:
@@ -15,6 +16,7 @@ export interface KeyAction {
     | 'color'
     | 'width'
     | 'math-convert-or-open'
+    | 'open-radial-menu'
     | 'toggle-shortcuts'
     | 'close-polygon'
     | 'cancel'
@@ -66,10 +68,29 @@ export function resolveKeyAction(
     hasSelection: boolean;
     isDrawingPolygon: boolean;
     activeElementEditable: boolean;
+    customBindings?: Partial<Record<ShortcutActionId, string>>;
   }
 ): KeyAction {
   if (ctx.isEditingText || ctx.isModalOpen || ctx.activeElementEditable) {
     return { type: 'none' };
+  }
+
+  // Check custom bindings first (including radial menu trigger)
+  if (ctx.customBindings) {
+    if (matchesCombo(e, ctx.customBindings['radial-menu'])) {
+      return { type: 'open-radial-menu' };
+    }
+    for (const [id, combo] of Object.entries(ctx.customBindings) as Array<[ShortcutActionId, string]>) {
+      if (id === 'radial-menu' || !combo) continue;
+      if (matchesCombo(e, combo)) {
+        if (id === 'math-convert-or-open') return { type: 'math-convert-or-open' };
+        if (id === 'toggle-ruler') return { type: 'toggle-ruler' };
+        const tool = shortcutActionToTool(id);
+        if (tool) return { type: 'tool', tool };
+      }
+    }
+  } else if (e.altKey && e.key.toLowerCase() === 'q') {
+    return { type: 'open-radial-menu' };
   }
 
   const mod = e.ctrlKey || e.metaKey;
