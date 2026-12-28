@@ -144,6 +144,14 @@ export interface TextObj extends BaseBoardObject {
   sourceStrokeIds?: string[];
 }
 
+export type BgRemovalMode = 'global' | 'edges';
+
+export interface ImageBgRemovalSettings {
+  color: string;
+  tolerance: number;
+  mode: BgRemovalMode;
+}
+
 export interface ImageObj extends BaseBoardObject {
   type: 'image';
   x: number;
@@ -151,6 +159,8 @@ export interface ImageObj extends BaseBoardObject {
   imgWidth: number;
   imgHeight: number;
   dataUrl: string;
+  originalDataUrl?: string;
+  bgRemoval?: ImageBgRemovalSettings;
 }
 
 export type BoardObject =

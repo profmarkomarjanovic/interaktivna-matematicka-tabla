@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Circle,
+  ClipboardPaste,
   Compass,
   Download,
   Eraser,
@@ -38,6 +39,7 @@ import {
   Type,
   Undo2,
   Upload,
+  Wand2,
   ZoomIn,
   ZoomOut,
   Trash2,
@@ -49,6 +51,12 @@ import { APPLET_REGISTRY } from './applets/registry';
 import { AppletContainer } from './applets/AppletContainer';
 import { AppletBridge, AppletDisplayMode } from './applets/types';
 import { exportBoardToJson, exportPageToPng, exportPageToSvg } from './board/exportUtils';
+import {
+  ParsedClipboardPayload,
+  parseClipboardDataTransfer,
+  readNavigatorClipboard,
+} from './board/clipboard';
+import { analyzeImageBackground } from './board/imageBackground';
 import {
   AlignmentGuide,
   computeAlignmentGuides,
@@ -86,6 +94,8 @@ import {
   BoardPage,
   Camera,
   FreehandObj,
+  ImageBgRemovalSettings,
+  ImageObj,
   InstrumentsState,
   PolygonMode,
   PX_PER_CM,
@@ -99,6 +109,7 @@ import { formatSrNumber, ScriptType, translations } from './i18n';
 import { defaultMathRecognizer } from './services/mathRecognizer';
 import { ContextMenu } from './tools/ContextMenu';
 import { FloatingContextBar } from './tools/FloatingContextBar';
+import { ImageBgRemovalModal } from './tools/ImageBgRemovalModal';
 import { InlineEditorState, InlineTextEditor } from './tools/InlineTextEditor';
 import { InstrumentsOverlay } from './tools/InstrumentsOverlay';
 import { KatexOverlay } from './tools/KatexOverlay';
@@ -228,6 +239,9 @@ export function App() {
   const [alignmentGuides, setAlignmentGuides] = useState<AlignmentGuide[]>([]);
   const [marqueeRect, setMarqueeRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [isSpaceHeld, setIsSpaceHeld] = useState<boolean>(false);
+  const [bgRemovalImageId, setBgRemovalImageId] = useState<string | null>(null);
+  const [pasteToast, setPasteToast] = useState<{ message: string; imageId?: string } | null>(null);
+  const pasteToastTimerRef = useRef<number | null>(null);
 
   // Construction steps
   const [recordSteps, setRecordSteps] = useState<boolean>(true);
@@ -626,6 +640,134 @@ export function App() {
     handleConvertToFormula,
     closePolygon,
   ]);
+
+  const showPasteToast = useCallback((message: string, imageId?: string) => {
+    setPasteToast({ message, imageId });
+    if (pasteToastTimerRef.current !== null) {
+      window.clearTimeout(pasteToastTimerRef.current);
+    }
+    pasteToastTimerRef.current = window.setTimeout(() => {
+      setPasteToast(null);
+    }, 5500);
+  }, []);
+
+  const insertClipboardPayload = useCallback(
+    (payload: ParsedClipboardPayload | null, notifyIfEmpty = false) => {
+      if (!payload) {
+        if (notifyIfEmpty) showPasteToast(t.pasteEmpty);
+        return;
+      }
+
+      const anchor = hasPointerHovered
+        ? hoverWorld
+        : screenToWorld(
+            { x: canvasSize.width / 2, y: canvasSize.height / 2 },
+            currentPage.camera
+          );
+
+      if (payload.kind === 'image') {
+        const imgObj: ImageObj = {
+          id: `img-${Date.now()}`,
+          type: 'image',
+          x: anchor.x - payload.width / 2,
+          y: anchor.y - payload.height / 2,
+          imgWidth: payload.width,
+          imgHeight: payload.height,
+          dataUrl: payload.dataUrl,
+          originalDataUrl: payload.dataUrl,
+          color,
+          width: 1,
+        };
+        commitObjects([...currentPage.objects, imgObj], t.pasteImageAdded);
+        setSelectedIds([imgObj.id]);
+        switchTool('select');
+
+        void analyzeImageBackground(payload.dataUrl)
+          .then(({ hasTransparency }) => {
+            showPasteToast(t.pasteImageAdded, hasTransparency ? undefined : imgObj.id);
+          })
+          .catch(() => {
+            showPasteToast(t.pasteImageAdded, imgObj.id);
+          });
+        return;
+      }
+
+      if (payload.kind === 'katex') {
+        const obj: TextObj = {
+          id: `katex-${Date.now()}`,
+          type: 'text',
+          x: anchor.x,
+          y: anchor.y,
+          text: payload.latex,
+          fontSize: 20,
+          isKatex: true,
+          color,
+          width: 1,
+        };
+        commitObjects([...currentPage.objects, obj], t.pasteFormulaAdded);
+        setSelectedIds([obj.id]);
+        switchTool('select');
+        showPasteToast(t.pasteFormulaAdded);
+        return;
+      }
+
+      const obj: TextObj = {
+        id: `txt-${Date.now()}`,
+        type: 'text',
+        x: anchor.x,
+        y: anchor.y,
+        text: payload.text,
+        fontSize: 18,
+        isKatex: false,
+        color,
+        width: 1,
+      };
+      commitObjects([...currentPage.objects, obj], t.pasteTextAdded);
+      setSelectedIds([obj.id]);
+      switchTool('select');
+      showPasteToast(t.pasteTextAdded);
+    },
+    [
+      hasPointerHovered,
+      hoverWorld,
+      canvasSize,
+      currentPage.camera,
+      currentPage.objects,
+      color,
+      commitObjects,
+      switchTool,
+      showPasteToast,
+      t,
+    ]
+  );
+
+  const handlePasteFromClipboardButton = useCallback(async () => {
+    const payload = await readNavigatorClipboard();
+    insertClipboardPayload(payload, true);
+  }, [insertClipboardPayload]);
+
+  // Global Ctrl+V / Cmd+V smart paste listener
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if (
+        inlineEditor ||
+        showAbout ||
+        showShortcuts ||
+        bgRemovalImageId ||
+        isEditableElement(document.activeElement)
+      ) {
+        return;
+      }
+      if (!e.clipboardData) return;
+      e.preventDefault();
+      void parseClipboardDataTransfer(e.clipboardData).then((payload) => {
+        insertClipboardPayload(payload, false);
+      });
+    };
+
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [inlineEditor, showAbout, showShortcuts, bgRemovalImageId, insertClipboardPayload]);
 
   const visibleObjects = useMemo(() => {
     const base =
@@ -1565,6 +1707,14 @@ export function App() {
             >
               <Redo2 className="w-4 h-4" />
             </button>
+            <button
+              type="button"
+              onClick={() => void handlePasteFromClipboardButton()}
+              title={t.pasteFromClipboard}
+              className="min-h-[40px] min-w-[40px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition"
+            >
+              <ClipboardPaste className="w-4 h-4" />
+            </button>
             {selectedIds.length > 0 && (
               <button
                 type="button"
@@ -2287,6 +2437,11 @@ export function App() {
                 );
               }}
               onConvertToFormula={() => void handleConvertToFormula()}
+              onRemoveImageBackground={() => {
+                if (selectedObjects.length === 1 && selectedObjects[0].type === 'image') {
+                  setBgRemovalImageId(selectedObjects[0].id);
+                }
+              }}
               onDuplicate={handleDuplicateSelected}
               onDelete={handleDeleteSelected}
             />
@@ -2298,9 +2453,16 @@ export function App() {
               x={contextMenu.x}
               y={contextMenu.y}
               hasInk={selectedObjects.some((o) => o.type === 'freehand')}
+              hasSingleImage={selectedObjects.length === 1 && selectedObjects[0].type === 'image'}
               hasSelection={selectedIds.length > 0}
               t={t}
               onConvertToFormula={() => void handleConvertToFormula()}
+              onRemoveImageBackground={() => {
+                if (selectedObjects.length === 1 && selectedObjects[0].type === 'image') {
+                  setBgRemovalImageId(selectedObjects[0].id);
+                }
+              }}
+              onPaste={() => void handlePasteFromClipboardButton()}
               onDuplicate={handleDuplicateSelected}
               onBringToFront={() => {
                 const set = new Set(selectedIds);
@@ -2566,6 +2728,78 @@ export function App() {
           </div>
         </footer>
       )}
+
+      {/* PASTE TOAST */}
+      {pasteToast && (
+        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2.5 px-3.5 py-2 rounded-2xl bg-slate-900/95 text-white text-xs font-medium shadow-xl border border-slate-700/80 backdrop-blur-md">
+          <span>{pasteToast.message}</span>
+          {pasteToast.imageId && (
+            <button
+              type="button"
+              onClick={() => {
+                setBgRemovalImageId(pasteToast.imageId!);
+                setPasteToast(null);
+              }}
+              className="px-2.5 py-1 rounded-xl bg-blue-500 hover:bg-blue-400 text-white font-semibold flex items-center gap-1 transition"
+            >
+              <Wand2 className="w-3.5 h-3.5" />
+              <span>{t.removeBackground}</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* IMAGE BACKGROUND REMOVAL MODAL */}
+      {(() => {
+        const targetImg = bgRemovalImageId
+          ? currentPage.objects.find(
+              (o): o is ImageObj => o.id === bgRemovalImageId && o.type === 'image'
+            )
+          : null;
+        if (!targetImg) return null;
+        return (
+          <ImageBgRemovalModal
+            image={targetImg}
+            t={t}
+            onApply={(newDataUrl, settings: ImageBgRemovalSettings) => {
+              commitObjects(
+                currentPage.objects.map((o) =>
+                  o.id === targetImg.id && o.type === 'image'
+                    ? {
+                        ...o,
+                        originalDataUrl: o.originalDataUrl ?? o.dataUrl,
+                        dataUrl: newDataUrl,
+                        bgRemoval: settings,
+                      }
+                    : o
+                ),
+                t.removeBackground
+              );
+              setBgRemovalImageId(null);
+            }}
+            onRestoreOriginal={() => {
+              if (!targetImg.originalDataUrl) {
+                setBgRemovalImageId(null);
+                return;
+              }
+              commitObjects(
+                currentPage.objects.map((o) =>
+                  o.id === targetImg.id && o.type === 'image'
+                    ? {
+                        ...o,
+                        dataUrl: o.originalDataUrl ?? o.dataUrl,
+                        bgRemoval: undefined,
+                      }
+                    : o
+                ),
+                t.bgRestoreOriginal
+              );
+              setBgRemovalImageId(null);
+            }}
+            onClose={() => setBgRemovalImageId(null)}
+          />
+        );
+      })()}
 
       {/* SHORTCUTS CHEAT-SHEET */}
       {showShortcuts && (

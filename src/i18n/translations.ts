@@ -130,6 +130,22 @@ export interface Translations {
   confirm: string;
   aboutApp: string;
   savedLocally: string;
+  // Clipboard & Background removal
+  pasteFromClipboard: string;
+  pasteEmpty: string;
+  pasteImageAdded: string;
+  pasteFormulaAdded: string;
+  pasteTextAdded: string;
+  removeBackground: string;
+  bgRemovalTitle: string;
+  bgColorToRemove: string;
+  bgPickFromImage: string;
+  bgTolerance: string;
+  bgModeGlobal: string;
+  bgModeEdges: string;
+  bgApply: string;
+  bgRestoreOriginal: string;
+  bgAutoDetect: string;
   // Units
   cm: string;
   deg: string;
@@ -255,6 +271,21 @@ export const translations: Record<ScriptType, Translations> = {
     confirm: 'Потврди',
     aboutApp: 'О апликацији',
     savedLocally: 'Аутоматски сачувано',
+    pasteFromClipboard: 'Налепи са клипборда (Ctrl+V)',
+    pasteEmpty: 'Клипборд је празан или формат није подржан',
+    pasteImageAdded: 'Слика налепљена на таблу',
+    pasteFormulaAdded: 'Формула препозната и налепљена',
+    pasteTextAdded: 'Текст налепљен на таблу',
+    removeBackground: 'Уклони позадину',
+    bgRemovalTitle: 'Уклањање позадине слике',
+    bgColorToRemove: 'Боја позадине за брисање',
+    bgPickFromImage: 'Кликните на слику да изаберете боју (пипета)',
+    bgTolerance: 'Толеранција сличности',
+    bgModeGlobal: 'Свуда исте боје',
+    bgModeEdges: 'Само спољашња позадина',
+    bgApply: 'Примени',
+    bgRestoreOriginal: 'Врати оригинал',
+    bgAutoDetect: 'Аутоматски препознај',
     cm: 'cm',
     deg: '°',
   },
@@ -377,6 +408,21 @@ export const translations: Record<ScriptType, Translations> = {
     confirm: 'Potvrdi',
     aboutApp: 'O aplikaciji',
     savedLocally: 'Automatski sačuvano',
+    pasteFromClipboard: 'Nalepi sa klipborda (Ctrl+V)',
+    pasteEmpty: 'Klipbord je prazan ili format nije podržan',
+    pasteImageAdded: 'Slika nalepljena na tablu',
+    pasteFormulaAdded: 'Formula prepoznata i nalepljena',
+    pasteTextAdded: 'Tekst nalepljen na tablu',
+    removeBackground: 'Ukloni pozadinu',
+    bgRemovalTitle: 'Uklanjanje pozadine slike',
+    bgColorToRemove: 'Boja pozadine za brisanje',
+    bgPickFromImage: 'Kliknite na sliku da izaberete boju (pipeta)',
+    bgTolerance: 'Tolerancija sličnosti',
+    bgModeGlobal: 'Svuda iste boje',
+    bgModeEdges: 'Samo spoljašnja pozadina',
+    bgApply: 'Primeni',
+    bgRestoreOriginal: 'Vrati original',
+    bgAutoDetect: 'Automatski prepoznaj',
     cm: 'cm',
     deg: '°',
   },

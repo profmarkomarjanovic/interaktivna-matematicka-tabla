@@ -1,14 +1,17 @@
 import React from 'react';
-import { ArrowDownToLine, ArrowUpToLine, Copy, Sigma, Trash2 } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpToLine, ClipboardPaste, Copy, Sigma, Trash2, Wand2 } from 'lucide-react';
 import { Translations } from '../i18n';
 
 interface ContextMenuProps {
   x: number;
   y: number;
   hasInk: boolean;
+  hasSingleImage?: boolean;
   hasSelection: boolean;
   t: Translations;
   onConvertToFormula: () => void;
+  onRemoveImageBackground?: () => void;
+  onPaste?: () => void;
   onDuplicate: () => void;
   onBringToFront: () => void;
   onSendToBack: () => void;
@@ -20,24 +23,55 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   x,
   y,
   hasInk,
+  hasSingleImage,
   hasSelection,
   t,
   onConvertToFormula,
+  onRemoveImageBackground,
+  onPaste,
   onDuplicate,
   onBringToFront,
   onSendToBack,
   onDelete,
   onClose,
 }) => {
-  if (!hasSelection) return null;
+  if (!hasSelection && !onPaste) return null;
 
   return (
     <div
       style={{ position: 'fixed', left: x, top: y, zIndex: 60 }}
       onPointerDown={(e) => e.stopPropagation()}
-      className="bg-white rounded-xl shadow-2xl border border-slate-200 py-1.5 w-52 text-xs font-medium text-slate-700"
+      className="bg-white rounded-xl shadow-2xl border border-slate-200 py-1.5 w-56 text-xs font-medium text-slate-700"
     >
-      {hasInk && (
+      {!hasSelection && onPaste && (
+        <button
+          type="button"
+          onClick={() => {
+            onPaste();
+            onClose();
+          }}
+          className="w-full px-3 py-2 flex items-center gap-2 hover:bg-slate-100 text-left font-semibold text-slate-700"
+        >
+          <ClipboardPaste className="w-4 h-4 text-blue-600" />
+          <span>{t.pasteFromClipboard}</span>
+        </button>
+      )}
+      {hasSelection && (
+        <>
+          {hasSingleImage && onRemoveImageBackground && (
+            <button
+              type="button"
+              onClick={() => {
+                onRemoveImageBackground();
+                onClose();
+              }}
+              className="w-full px-3 py-2 flex items-center gap-2 hover:bg-blue-50 text-blue-700 font-semibold text-left"
+            >
+              <Wand2 className="w-4 h-4" />
+              <span>{t.removeBackground}</span>
+            </button>
+          )}
+          {hasInk && (
         <button
           type="button"
           onClick={() => {
@@ -84,17 +118,19 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         <span>{t.sendToBack}</span>
       </button>
       <div className="my-1 border-t border-slate-100" />
-      <button
-        type="button"
-        onClick={() => {
-          onDelete();
-          onClose();
-        }}
-        className="w-full px-3 py-2 flex items-center gap-2 hover:bg-rose-50 text-rose-600 text-left"
-      >
-        <Trash2 className="w-4 h-4" />
-        <span>{t.deleteSelected} (Del)</span>
-      </button>
+          <button
+            type="button"
+            onClick={() => {
+              onDelete();
+              onClose();
+            }}
+            className="w-full px-3 py-2 flex items-center gap-2 hover:bg-rose-50 text-rose-600 text-left"
+          >
+            <Trash2 className="w-4 h-4" />
+            <span>{t.deleteSelected} (Del)</span>
+          </button>
+        </>
+      )}
     </div>
   );
 };
