@@ -232,7 +232,16 @@ export function App() {
   const [draftObject, setDraftObject] = useState<BoardObject | null>(null);
   const [polygonPts, setPolygonPts] = useState<Vec2[]>([]);
   const [inlineEditor, setInlineEditor] = useState<InlineEditorState | null>(null);
+  const inlineEditorValueRef = useRef<string>('');
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    inlineEditorValueRef.current = inlineEditor ? inlineEditor.initialValue : '';
+  }, [inlineEditor]);
+
+  const handleInlineValueChange = useCallback((val: string) => {
+    inlineEditorValueRef.current = val;
+  }, []);
   const [showShortcuts, setShowShortcuts] = useState<boolean>(false);
   const [showAbout, setShowAbout] = useState<boolean>(false);
   const [convertingBounds, setConvertingBounds] = useState<BBox | null>(null);
@@ -409,8 +418,7 @@ export function App() {
   const switchTool = useCallback(
     (nextTool: ToolType) => {
       if (inlineEditor) {
-        // Cancel empty editor on tool switch
-        setInlineEditor(null);
+        handleCommitInlineEditor(inlineEditorValueRef.current);
       }
       setPolygonPts([]);
       setDraftObject(null);
@@ -419,7 +427,7 @@ export function App() {
       setContextMenu(null);
       setTool(nextTool);
     },
-    [inlineEditor]
+    [inlineEditor, handleCommitInlineEditor]
   );
 
   // Ink-to-Math (Sigma) conversion flow
@@ -900,7 +908,8 @@ export function App() {
 
     // Commit active inline editor if clicking outside it
     if (inlineEditor) {
-      handleCommitInlineEditor(inlineEditor.initialValue);
+      handleCommitInlineEditor(inlineEditorValueRef.current);
+      return;
     }
 
     // Panning: Middle mouse, Space+drag, Pan tool, or Pen barrel button
@@ -2406,6 +2415,7 @@ export function App() {
               editor={inlineEditor}
               camera={currentPage.camera}
               t={t}
+              onValueChange={handleInlineValueChange}
               onCommit={handleCommitInlineEditor}
               onCancel={() => setInlineEditor(null)}
             />

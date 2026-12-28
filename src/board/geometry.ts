@@ -534,14 +534,14 @@ export function getObjectBounds(obj: BoardObject): BBox {
       const maxChars = Math.max(1, ...lines.map((l) => l.length));
       const w = Math.max(44, maxChars * obj.fontSize * (obj.isKatex ? 0.65 : 0.58));
       const h = Math.max(24, lines.length * obj.fontSize * 1.45);
-      // KatexOverlay renders at (x, y) with translate(0, -50%)
+      // KatexOverlay renders at (x, y) anchored at top-left
       return {
         x: obj.x,
-        y: obj.y - h / 2,
+        y: obj.y,
         w,
         h,
         cx: obj.x + w / 2,
-        cy: obj.y,
+        cy: obj.y + h / 2,
       };
     }
     case 'image':
@@ -810,7 +810,7 @@ export function scaleObjectInBounds(
       return {
         ...obj,
         x: mapX(obj.x),
-        y: newB.y + newB.h / 2,
+        y: mapY(obj.y),
         fontSize: Math.max(10, Math.round(obj.fontSize * Math.max(0.5, sy))),
       };
     case 'image':

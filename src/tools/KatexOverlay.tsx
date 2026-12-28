@@ -48,10 +48,11 @@ export const KatexOverlay: React.FC<KatexOverlayProps> = ({
               position: 'absolute',
               left: sp.x,
               top: sp.y,
-              transform: `translate(0, -50%) scale(${camera.zoom})`,
-              transformOrigin: 'left center',
+              transform: `scale(${camera.zoom})`,
+              transformOrigin: 'top left',
               color: obj.color,
               fontSize: `${obj.fontSize}px`,
+              lineHeight: obj.isKatex ? undefined : 1.35,
               opacity: obj.opacity ?? 1,
             }}
             className={`px-1.5 py-0.5 rounded whitespace-pre-wrap ${

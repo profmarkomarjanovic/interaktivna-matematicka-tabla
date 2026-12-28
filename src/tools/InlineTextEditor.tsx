@@ -18,6 +18,7 @@ interface InlineTextEditorProps {
   editor: InlineEditorState;
   camera: Camera;
   t: Translations;
+  onValueChange?: (value: string) => void;
   onCommit: (value: string) => void;
   onCancel: () => void;
 }
@@ -43,15 +44,19 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
   editor,
   camera,
   t,
+  onValueChange,
   onCommit,
   onCancel,
 }) => {
   const [value, setValue] = useState(editor.initialValue);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const onValueChangeRef = useRef(onValueChange);
+  onValueChangeRef.current = onValueChange;
 
   useEffect(() => {
     setValue(editor.initialValue);
+    onValueChangeRef.current?.(editor.initialValue);
   }, [editor.initialValue, editor.id, editor.x, editor.y]);
 
   useEffect(() => {
@@ -83,8 +88,8 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
           position: 'absolute',
           left: sp.x,
           top: sp.y,
-          transform: `translate(0, -50%) scale(${camera.zoom})`,
-          transformOrigin: 'left center',
+          transform: `scale(${camera.zoom})`,
+          transformOrigin: 'top left',
           zIndex: 40,
         }}
         onPointerDown={(e) => e.stopPropagation()}
@@ -94,7 +99,11 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
           value={value}
           rows={lines}
           cols={Math.min(48, maxCols)}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => {
+            const next = e.target.value;
+            setValue(next);
+            onValueChange?.(next);
+          }}
           onKeyDown={(e) => {
             e.stopPropagation();
             if (e.key === 'Escape') {
@@ -137,7 +146,11 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
             key={sc.label}
             type="button"
             onClick={() => {
-              setValue((prev) => prev + sc.insert);
+              setValue((prev) => {
+                const next = prev + sc.insert;
+                onValueChange?.(next);
+                return next;
+              });
               inputRef.current?.focus();
             }}
             className="px-2 py-0.5 text-xs font-semibold rounded-md bg-slate-100 hover:bg-blue-100 text-slate-700 transition"
@@ -151,7 +164,11 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
         ref={inputRef}
         type="text"
         value={value}
-        onChange={(e) => setValue(e.target.value)}
+        onChange={(e) => {
+          const next = e.target.value;
+          setValue(next);
+          onValueChange?.(next);
+        }}
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === 'Enter') {
