@@ -1,0 +1,350 @@
+export type ScriptType = 'cyrl' | 'latn';
+
+export interface Translations {
+  appTitle: string;
+  appSubtitle: string;
+  creatorCredit: string;
+  architectCredit: string;
+  scriptLabel: string;
+  cyrl: string;
+  latn: string;
+  // Tools
+  tools: string;
+  select: string;
+  pan: string;
+  pen: string;
+  eraser: string;
+  point: string;
+  segment: string;
+  ray: string;
+  line: string;
+  arrow: string;
+  circle: string;
+  polygon: string;
+  dimension: string;
+  text: string;
+  katex: string;
+  // Instruments
+  instruments: string;
+  ruler: string;
+  triangle45: string;
+  triangle90: string;
+  compass: string;
+  protractor: string;
+  // Backgrounds
+  background: string;
+  bgWhite: string;
+  bgMillimeter: string;
+  bgGrid5mm: string;
+  bgGrid1cm: string;
+  bgDots: string;
+  bgCoordinate: string;
+  // Actions
+  undo: string;
+  redo: string;
+  clearBoard: string;
+  clearConfirm: string;
+  deleteSelected: string;
+  exportPng: string;
+  exportSvg: string;
+  exportJson: string;
+  importJson: string;
+  fitToScreen: string;
+  zoomIn: string;
+  zoomOut: string;
+  // Presentation & Settings
+  presentationMode: string;
+  exitPresentation: string;
+  showCoords: string;
+  snapEnabled: string;
+  snapGrid: string;
+  snapNodes: string;
+  palmRejection: string;
+  xenxPenMode: string;
+  xenxPenHint: string;
+  dashedLine: string;
+  showMeasure: string;
+  tickMarks: string;
+  // Pen options
+  color: string;
+  thickness: string;
+  eraserSize: string;
+  smoothing: string;
+  // Pages
+  pages: string;
+  page: string;
+  addPage: string;
+  deletePage: string;
+  // Construction steps
+  stepsTitle: string;
+  recordSteps: string;
+  playSteps: string;
+  pauseSteps: string;
+  prevStep: string;
+  nextStep: string;
+  resetSteps: string;
+  noSteps: string;
+  stepOf: string;
+  // Instrument controls
+  angle: string;
+  length: string;
+  radius: string;
+  lockLength: string;
+  unlockLength: string;
+  transferRadius: string;
+  drawArc: string;
+  drawFullCircle: string;
+  drawAngle: string;
+  resetInstrument: string;
+  snapToRuler: string;
+  // Applets
+  applets: string;
+  appletHub: string;
+  openFloating: string;
+  openSplit: string;
+  openEmbed: string;
+  sendToBoard: string;
+  closeApplet: string;
+  applet3dTitle: string;
+  applet3dDesc: string;
+  appletFuncTitle: string;
+  appletFuncDesc: string;
+  // Modals / Prompts
+  enterText: string;
+  enterLatex: string;
+  latexHint: string;
+  cancel: string;
+  confirm: string;
+  aboutApp: string;
+  savedLocally: string;
+  // Units
+  cm: string;
+  deg: string;
+}
+
+export const translations: Record<ScriptType, Translations> = {
+  cyrl: {
+    appTitle: 'Интерактивна математичка табла',
+    appSubtitle: 'Дигитална учионица за геометрију и математику',
+    creatorCredit: 'Креатор: Марко Марјановић',
+    architectCredit: '— Architected by Marko Marjanović, M.Sc. Inf.',
+    scriptLabel: 'Писмо',
+    cyrl: 'Ћирилица',
+    latn: 'Латиница',
+    tools: 'Алати',
+    select: 'Избор',
+    pan: 'Рука (померање)',
+    pen: 'Фломастер / оловка',
+    eraser: 'Гумица',
+    point: 'Тачка',
+    segment: 'Дуж',
+    ray: 'Полуправа',
+    line: 'Права',
+    arrow: 'Стрелица',
+    circle: 'Кружница',
+    polygon: 'Многоугао',
+    dimension: 'Кота (мера)',
+    text: 'Текст',
+    katex: 'Формула (KaTeX)',
+    instruments: 'Прибор',
+    ruler: 'Лењир',
+    triangle45: 'Троугао 45°',
+    triangle90: 'Троугао 30°/60°',
+    compass: 'Шестар',
+    protractor: 'Угломер',
+    background: 'Подлога',
+    bgWhite: 'Чиста бела',
+    bgMillimeter: 'Милиметарски папир',
+    bgGrid5mm: 'Квадратна мрежа 5 mm',
+    bgGrid1cm: 'Квадратна мрежа 1 cm',
+    bgDots: 'Тачкаста мрежа',
+    bgCoordinate: 'Координатни систем',
+    undo: 'Опозови',
+    redo: 'Понови',
+    clearBoard: 'Очисти таблу',
+    clearConfirm: 'Да ли сте сигурни да желите да очистите целу страницу табле?',
+    deleteSelected: 'Обриши изабрано',
+    exportPng: 'Извези PNG',
+    exportSvg: 'Извези SVG',
+    exportJson: 'Сачувај JSON',
+    importJson: 'Учитај JSON',
+    fitToScreen: 'Прилагоди екрану',
+    zoomIn: 'Увећај',
+    zoomOut: 'Умањи',
+    presentationMode: 'Режим учионице',
+    exitPresentation: 'Изађи из презентације',
+    showCoords: 'Прикажи координате',
+    snapEnabled: 'Магнетизам (Snap)',
+    snapGrid: 'На мрежу',
+    snapNodes: 'На чворове и пресеке',
+    palmRejection: 'Само оловка (игнориши длан)',
+    xenxPenMode: 'Xenx-Tech оловка активна',
+    xenxPenHint: 'Подршка за притисак, нагиб и дугме на оловци',
+    dashedLine: 'Испрекидана линија',
+    showMeasure: 'Прикажи меру',
+    tickMarks: 'Ознаке једнакости',
+    color: 'Боја',
+    thickness: 'Дебљина',
+    eraserSize: 'Величина гумице',
+    smoothing: 'Заглађивање',
+    pages: 'Странице',
+    page: 'Страна',
+    addPage: 'Нова страна',
+    deletePage: 'Обриши страну',
+    stepsTitle: 'Кораци конструкције',
+    recordSteps: 'Снимај кораке',
+    playSteps: 'Пусти',
+    pauseSteps: 'Пауза',
+    prevStep: 'Претходни',
+    nextStep: 'Следећи',
+    resetSteps: 'Од почетка',
+    noSteps: 'Нема забележених корака. Укључите снимање и цртајте на табли.',
+    stepOf: 'Корак',
+    angle: 'Угао',
+    length: 'Дужина',
+    radius: 'Полупречник',
+    lockLength: 'Закључај дужину',
+    unlockLength: 'Откључај дужину',
+    transferRadius: 'Пренеси са дужи',
+    drawArc: 'Опиши лук',
+    drawFullCircle: 'Пун круг',
+    drawAngle: 'Означи угао',
+    resetInstrument: 'Врати на почетак',
+    snapToRuler: 'Прислони уз лењир',
+    applets: 'Аплети',
+    appletHub: 'Центар аплета',
+    openFloating: 'Плутајући прозор',
+    openSplit: 'Подељени екран',
+    openEmbed: 'Уграђена страна',
+    sendToBoard: 'Пошаљи на таблу',
+    closeApplet: 'Затвори аплет',
+    applet3dTitle: '3D Геометрија (Three.js)',
+    applet3dDesc: 'Интерактивни приказ просторних тела, мрежа и пресека у 3D простору.',
+    appletFuncTitle: 'Функције и калкулатор',
+    appletFuncDesc: 'Цртање графика функција, табеле вредности и школски калкулатор.',
+    enterText: 'Унесите текст напомене:',
+    enterLatex: 'Унесите математички израз (LaTeX):',
+    latexHint: 'Користите српску нотацију: \\cdot за множење, : за дељење, зарез за децимале.',
+    cancel: 'Откажи',
+    confirm: 'Потврди',
+    aboutApp: 'О апликацији',
+    savedLocally: 'Аутоматски сачувано',
+    cm: 'cm',
+    deg: '°',
+  },
+  latn: {
+    appTitle: 'Interaktivna matematička tabla',
+    appSubtitle: 'Digitalna učionica za geometriju i matematiku',
+    creatorCredit: 'Kreator: Marko Marjanović',
+    architectCredit: '— Architected by Marko Marjanović, M.Sc. Inf.',
+    scriptLabel: 'Pismo',
+    cyrl: 'Ćirilica',
+    latn: 'Latinica',
+    tools: 'Alati',
+    select: 'Izbor',
+    pan: 'Ruka (pomeranje)',
+    pen: 'Flomaster / olovka',
+    eraser: 'Gumica',
+    point: 'Tačka',
+    segment: 'Duž',
+    ray: 'Poluprava',
+    line: 'Prava',
+    arrow: 'Strelica',
+    circle: 'Kružnica',
+    polygon: 'Mnogougao',
+    dimension: 'Kota (mera)',
+    text: 'Tekst',
+    katex: 'Formula (KaTeX)',
+    instruments: 'Pribor',
+    ruler: 'Lenjir',
+    triangle45: 'Trougao 45°',
+    triangle90: 'Trougao 30°/60°',
+    compass: 'Šestar',
+    protractor: 'Uglomer',
+    background: 'Podloga',
+    bgWhite: 'Čista bela',
+    bgMillimeter: 'Milimetarski papir',
+    bgGrid5mm: 'Kvadratna mreža 5 mm',
+    bgGrid1cm: 'Kvadratna mreža 1 cm',
+    bgDots: 'Tačkasta mreža',
+    bgCoordinate: 'Koordinatni sistem',
+    undo: 'Opozovi',
+    redo: 'Ponovi',
+    clearBoard: 'Očisti tablu',
+    clearConfirm: 'Da li ste sigurni da želite da očistite celu stranicu table?',
+    deleteSelected: 'Obriši izabrano',
+    exportPng: 'Izvezi PNG',
+    exportSvg: 'Izvezi SVG',
+    exportJson: 'Sačuvaj JSON',
+    importJson: 'Učitaj JSON',
+    fitToScreen: 'Prilagodi ekranu',
+    zoomIn: 'Uvećaj',
+    zoomOut: 'Umanji',
+    presentationMode: 'Režim učionice',
+    exitPresentation: 'Izađi iz prezentacije',
+    showCoords: 'Prikaži koordinate',
+    snapEnabled: 'Magnetizam (Snap)',
+    snapGrid: 'Na mrežu',
+    snapNodes: 'Na čvorove i preseke',
+    palmRejection: 'Samo olovka (ignoriši dlan)',
+    xenxPenMode: 'Xenx-Tech olovka aktivna',
+    xenxPenHint: 'Podrška za pritisak, nagib i dugme na olovci',
+    dashedLine: 'Isprekidana linija',
+    showMeasure: 'Prikaži meru',
+    tickMarks: 'Oznake jednakosti',
+    color: 'Boja',
+    thickness: 'Debljina',
+    eraserSize: 'Veličina gumice',
+    smoothing: 'Zaglađivanje',
+    pages: 'Stranice',
+    page: 'Strana',
+    addPage: 'Nova strana',
+    deletePage: 'Obriši stranu',
+    stepsTitle: 'Koraci konstrukcije',
+    recordSteps: 'Snimaj korake',
+    playSteps: 'Pusti',
+    pauseSteps: 'Pauza',
+    prevStep: 'Prethodni',
+    nextStep: 'Sledeći',
+    resetSteps: 'Od početka',
+    noSteps: 'Nema zabeleženih koraka. Uključite snimanje i crtajte na tabli.',
+    stepOf: 'Korak',
+    angle: 'Ugao',
+    length: 'Dužina',
+    radius: 'Poluprečnik',
+    lockLength: 'Zaključaj dužinu',
+    unlockLength: 'Otključaj dužinu',
+    transferRadius: 'Prenesi sa duži',
+    drawArc: 'Opiši luk',
+    drawFullCircle: 'Pun krug',
+    drawAngle: 'Označi ugao',
+    resetInstrument: 'Vrati na početak',
+    snapToRuler: 'Prisloni uz lenjir',
+    applets: 'Apleti',
+    appletHub: 'Centar apleta',
+    openFloating: 'Plutajući prozor',
+    openSplit: 'Podeljeni ekran',
+    openEmbed: 'Ugrađena strana',
+    sendToBoard: 'Pošalji na tablu',
+    closeApplet: 'Zatvori aplet',
+    applet3dTitle: '3D Geometrija (Three.js)',
+    applet3dDesc: 'Interaktivni prikaz prostornih tela, mreža i preseka u 3D prostoru.',
+    appletFuncTitle: 'Funkcije i kalkulator',
+    appletFuncDesc: 'Crtanje grafika funkcija, tabele vrednosti i školski kalkulator.',
+    enterText: 'Unesite tekst napomene:',
+    enterLatex: 'Unesite matematički izraz (LaTeX):',
+    latexHint: 'Koristite srpsku notaciju: \\cdot za množenje, : za deljenje, zarez za decimale.',
+    cancel: 'Otkaži',
+    confirm: 'Potvrdi',
+    aboutApp: 'O aplikaciji',
+    savedLocally: 'Automatski sačuvano',
+    cm: 'cm',
+    deg: '°',
+  },
+};
+
+/** Formats a number using Serbian decimal comma convention. */
+export function formatSrNumber(value: number, decimals = 1): string {
+  const fixed = value.toFixed(decimals);
+  return fixed.replace('.', ',');
+}

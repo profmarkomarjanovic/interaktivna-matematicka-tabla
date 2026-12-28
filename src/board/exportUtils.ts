@@ -1,0 +1,123 @@
+import { formatSrNumber } from '../i18n';
+import { renderBackground, renderBoardObjects } from './renderer';
+import { BackgroundType, BoardObject, BoardPage, Camera, PX_PER_CM } from './types';
+
+function triggerDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function exportPageToPng(
+  objects: BoardObject[],
+  camera: Camera,
+  background: BackgroundType,
+  width: number,
+  height: number,
+  filename = 'matematicka-tabla.png'
+) {
+  const canvas = document.createElement('canvas');
+  const scale = 2;
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.scale(scale, scale);
+  renderBackground(ctx, width, height, camera, background);
+  renderBoardObjects(ctx, objects, camera, null);
+
+  canvas.toBlob((blob) => {
+    if (blob) triggerDownload(blob, filename);
+  }, 'image/png');
+}
+
+function escapeXml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function exportPageToSvg(
+  objects: BoardObject[],
+  camera: Camera,
+  width: number,
+  height: number,
+  filename = 'matematicka-tabla.svg'
+) {
+  const parts: string[] = [];
+  parts.push(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`
+  );
+  parts.push(`<rect width="100%" height="100%" fill="#ffffff" />`);
+  parts.push(`<g transform="translate(${camera.x},${camera.y}) scale(${camera.zoom})">`);
+
+  for (const obj of objects) {
+    const dash = obj.dashed ? ' stroke-dasharray="8 6"' : '';
+    if (obj.type === 'freehand' && obj.points.length > 0) {
+      const d = obj.points
+        .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+        .join(' ');
+      parts.push(
+        `<path d="${d}" fill="none" stroke="${obj.color}" stroke-width="${obj.width}" stroke-linecap="round" stroke-linejoin="round"${dash} />`
+      );
+    } else if (obj.type === 'point') {
+      parts.push(
+        `<circle cx="${obj.x}" cy="${obj.y}" r="${obj.radius ?? 4.5}" fill="${obj.color}" />`
+      );
+      if (obj.label) {
+        parts.push(
+          `<text x="${obj.x + 8}" y="${obj.y - 8}" fill="${obj.color}" font-family="sans-serif" font-size="15" font-weight="bold">${escapeXml(obj.label)}</text>`
+        );
+      }
+    } else if (obj.type === 'segment') {
+      parts.push(
+        `<line x1="${obj.x1}" y1="${obj.y1}" x2="${obj.x2}" y2="${obj.y2}" stroke="${obj.color}" stroke-width="${obj.width}" stroke-linecap="round"${dash} />`
+      );
+      if (obj.showLength) {
+        const len = Math.hypot(obj.x2 - obj.x1, obj.y2 - obj.y1);
+        const cmVal = formatSrNumber(len / PX_PER_CM, 1);
+        const mx = (obj.x1 + obj.x2) / 2;
+        const my = (obj.y1 + obj.y2) / 2 - 12;
+        parts.push(
+          `<text x="${mx}" y="${my}" fill="${obj.color}" font-family="sans-serif" font-size="13" text-anchor="middle">${cmVal} cm</text>`
+        );
+      }
+    } else if (obj.type === 'circle') {
+      parts.push(
+        `<circle cx="${obj.cx}" cy="${obj.cy}" r="${obj.r}" fill="none" stroke="${obj.color}" stroke-width="${obj.width}"${dash} />`
+      );
+    } else if (obj.type === 'polygon' && obj.points.length >= 2) {
+      const pts = obj.points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+      parts.push(
+        `<polygon points="${pts}" fill="${obj.fillColor ?? 'none'}" stroke="${obj.color}" stroke-width="${obj.width}"${dash} />`
+      );
+    } else if (obj.type === 'text') {
+      parts.push(
+        `<text x="${obj.x}" y="${obj.y}" fill="${obj.color}" font-family="sans-serif" font-size="${obj.fontSize}">${escapeXml(obj.text)}</text>`
+      );
+    } else if (obj.type === 'image') {
+      parts.push(
+        `<image href="${obj.dataUrl}" x="${obj.x}" y="${obj.y}" width="${obj.imgWidth}" height="${obj.imgHeight}" />`
+      );
+    }
+  }
+
+  parts.push(`</g></svg>`);
+  const blob = new Blob([parts.join('\n')], { type: 'image/svg+xml;charset=utf-8' });
+  triggerDownload(blob, filename);
+}
+
+export function exportBoardToJson(pages: BoardPage[], filename = 'matematicka-tabla.json') {
+  const payload = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    pages,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  triggerDownload(blob, filename);
+}
