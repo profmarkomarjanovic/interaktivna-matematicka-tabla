@@ -105,8 +105,12 @@ export function exportPageToSvg(
         `<polygon points="${pts}" fill="${obj.fillColor ?? 'none'}" stroke="${obj.color}" stroke-width="${obj.width}"${dash} />`
       );
     } else if (obj.type === 'text') {
+      const ff = escapeXml(obj.fontFamily ?? 'sans-serif');
+      const fw = obj.fontWeight ?? 'normal';
+      const fs = obj.fontStyle ?? 'normal';
+      const td = obj.textDecoration ?? 'none';
       parts.push(
-        `<text x="${obj.x}" y="${obj.y}" fill="${obj.color}" font-family="sans-serif" font-size="${obj.fontSize}">${escapeXml(obj.text)}</text>`
+        `<text x="${obj.x}" y="${obj.y + obj.fontSize}" fill="${obj.color}" font-family="${ff}" font-size="${obj.fontSize}" font-weight="${fw}" font-style="${fs}" text-decoration="${td}">${escapeXml(obj.text)}</text>`
       );
     } else if (obj.type === 'image') {
       parts.push(

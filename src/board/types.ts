@@ -134,12 +134,20 @@ export interface DimensionObj extends BaseBoardObject {
   offset: number;
 }
 
+export type TextAlign = 'left' | 'center' | 'right';
+
 export interface TextObj extends BaseBoardObject {
   type: 'text';
   x: number;
   y: number;
   text: string;
   fontSize: number;
+  fontFamily?: string;
+  fontWeight?: 'normal' | 'bold';
+  fontStyle?: 'normal' | 'italic';
+  textDecoration?: 'none' | 'underline' | 'line-through';
+  textAlign?: TextAlign;
+  backgroundColor?: string;
   isKatex?: boolean;
   sourceStrokeIds?: string[];
 }

@@ -112,6 +112,11 @@ import {
   saveShortcutSettings,
   ShortcutSettings,
 } from './board/shortcuts';
+import {
+  loadLastTextStyle,
+  saveLastTextStyle,
+  TextStyleState,
+} from './board/textStyles';
 import { ContextMenu } from './tools/ContextMenu';
 import { FloatingContextBar } from './tools/FloatingContextBar';
 import { ImageBgRemovalModal } from './tools/ImageBgRemovalModal';
@@ -239,6 +244,8 @@ export function App() {
   const [polygonPts, setPolygonPts] = useState<Vec2[]>([]);
   const [inlineEditor, setInlineEditor] = useState<InlineEditorState | null>(null);
   const inlineEditorValueRef = useRef<string>('');
+  const [lastTextStyle, setLastTextStyle] = useState<TextStyleState>(() => loadLastTextStyle());
+  const inlineEditorStyleRef = useRef<TextStyleState>(lastTextStyle);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [radialMenu, setRadialMenu] = useState<{ x: number; y: number } | null>(null);
   const [shortcutSettings, setShortcutSettings] = useState<ShortcutSettings>(() => loadShortcutSettings());
@@ -258,6 +265,10 @@ export function App() {
 
   const handleInlineValueChange = useCallback((val: string) => {
     inlineEditorValueRef.current = val;
+  }, []);
+
+  const handleInlineStyleChange = useCallback((style: TextStyleState) => {
+    inlineEditorStyleRef.current = style;
   }, []);
   const [showShortcuts, setShowShortcuts] = useState<boolean>(false);
   const [showAbout, setShowAbout] = useState<boolean>(false);
@@ -398,16 +409,37 @@ export function App() {
   }, [selectedObjects, currentPage.objects, commitObjects, t.duplicate]);
 
   const handleCommitInlineEditor = useCallback(
-    (val: string) => {
+    (val: string, styleOverride?: TextStyleState) => {
       if (!inlineEditor) return;
       const trimmed = val.trim();
+      const style = styleOverride ?? inlineEditorStyleRef.current;
+      const styleFields = inlineEditor.isKatex
+        ? {}
+        : {
+            fontSize: style.fontSize,
+            fontFamily: style.fontFamily,
+            fontWeight: style.fontWeight,
+            fontStyle: style.fontStyle,
+            textDecoration: style.textDecoration,
+            textAlign: style.textAlign,
+            color: style.color,
+            backgroundColor: style.backgroundColor,
+          };
+
+      if (!inlineEditor.isKatex && trimmed) {
+        setLastTextStyle(style);
+        saveLastTextStyle(style);
+      }
+
       if (inlineEditor.id) {
         if (!trimmed) {
           commitObjects(currentPage.objects.filter((o) => o.id !== inlineEditor.id));
         } else {
           commitObjects(
             currentPage.objects.map((o) =>
-              o.id === inlineEditor.id && o.type === 'text' ? { ...o, text: trimmed } : o
+              o.id === inlineEditor.id && o.type === 'text'
+                ? { ...o, text: trimmed, ...styleFields }
+                : o
             )
           );
         }
@@ -418,9 +450,10 @@ export function App() {
           x: inlineEditor.x,
           y: inlineEditor.y,
           text: trimmed,
-          fontSize: inlineEditor.fontSize,
+          fontSize: inlineEditor.isKatex ? inlineEditor.fontSize : style.fontSize,
           isKatex: inlineEditor.isKatex,
-          color: inlineEditor.color,
+          color: inlineEditor.isKatex ? inlineEditor.color : style.color,
+          ...styleFields,
           width: 1,
         };
         commitObjects([...currentPage.objects, obj], inlineEditor.isKatex ? t.katex : t.text);
@@ -435,7 +468,7 @@ export function App() {
   const switchTool = useCallback(
     (nextTool: ToolType) => {
       if (inlineEditor) {
-        handleCommitInlineEditor(inlineEditorValueRef.current);
+        handleCommitInlineEditor(inlineEditorValueRef.current, inlineEditorStyleRef.current);
       }
       setPolygonPts([]);
       setDraftObject(null);
@@ -549,8 +582,14 @@ export function App() {
           y: anchor.y,
           isKatex: false,
           initialValue: action.char,
-          color,
-          fontSize: 18,
+          color: lastTextStyle.color,
+          fontSize: lastTextStyle.fontSize,
+          fontFamily: lastTextStyle.fontFamily,
+          fontWeight: lastTextStyle.fontWeight,
+          fontStyle: lastTextStyle.fontStyle,
+          textDecoration: lastTextStyle.textDecoration,
+          textAlign: lastTextStyle.textAlign,
+          backgroundColor: lastTextStyle.backgroundColor,
         });
         return;
       }
@@ -665,6 +704,7 @@ export function App() {
     currentPage.camera,
     currentPage.objects,
     color,
+    lastTextStyle,
     switchTool,
     handleUndo,
     handleRedo,
@@ -936,7 +976,7 @@ export function App() {
 
     // Commit active inline editor if clicking outside it
     if (inlineEditor) {
-      handleCommitInlineEditor(inlineEditorValueRef.current);
+      handleCommitInlineEditor(inlineEditorValueRef.current, inlineEditorStyleRef.current);
       return;
     }
 
@@ -1102,13 +1142,20 @@ export function App() {
     }
 
     if (tool === 'text' || tool === 'katex') {
+      const isK = tool === 'katex';
       setInlineEditor({
         x: pt.x,
         y: pt.y,
-        isKatex: tool === 'katex',
+        isKatex: isK,
         initialValue: '',
-        color,
-        fontSize: tool === 'katex' ? 22 : 18,
+        color: isK ? color : lastTextStyle.color,
+        fontSize: isK ? 22 : lastTextStyle.fontSize,
+        fontFamily: isK ? undefined : lastTextStyle.fontFamily,
+        fontWeight: isK ? undefined : lastTextStyle.fontWeight,
+        fontStyle: isK ? undefined : lastTextStyle.fontStyle,
+        textDecoration: isK ? undefined : lastTextStyle.textDecoration,
+        textAlign: isK ? undefined : lastTextStyle.textAlign,
+        backgroundColor: isK ? undefined : lastTextStyle.backgroundColor,
       });
       return;
     }
@@ -1606,6 +1653,12 @@ export function App() {
         initialValue: hit.text,
         color: hit.color,
         fontSize: hit.fontSize,
+        fontFamily: hit.fontFamily,
+        fontWeight: hit.fontWeight,
+        fontStyle: hit.fontStyle,
+        textDecoration: hit.textDecoration,
+        textAlign: hit.textAlign,
+        backgroundColor: hit.backgroundColor,
       });
     }
   };
@@ -2467,8 +2520,10 @@ export function App() {
             <InlineTextEditor
               editor={inlineEditor}
               camera={currentPage.camera}
+              colors={COLORS}
               t={t}
               onValueChange={handleInlineValueChange}
+              onStyleChange={handleInlineStyleChange}
               onCommit={handleCommitInlineEditor}
               onCancel={() => setInlineEditor(null)}
             />
@@ -2486,6 +2541,34 @@ export function App() {
                 commitObjects(
                   currentPage.objects.map((o) => (set.has(o.id) ? { ...o, color: c } : o))
                 );
+              }}
+              onChangeTextStyle={(patch) => {
+                const set = new Set(selectedIds);
+                commitObjects(
+                  currentPage.objects.map((o) =>
+                    set.has(o.id) && o.type === 'text' && !o.isKatex ? { ...o, ...patch } : o
+                  )
+                );
+                const nextLast = { ...lastTextStyle, ...patch };
+                setLastTextStyle(nextLast);
+                saveLastTextStyle(nextLast);
+              }}
+              onEditText={(obj) => {
+                setInlineEditor({
+                  id: obj.id,
+                  x: obj.x,
+                  y: obj.y,
+                  isKatex: Boolean(obj.isKatex),
+                  initialValue: obj.text,
+                  color: obj.color,
+                  fontSize: obj.fontSize,
+                  fontFamily: obj.fontFamily,
+                  fontWeight: obj.fontWeight,
+                  fontStyle: obj.fontStyle,
+                  textDecoration: obj.textDecoration,
+                  textAlign: obj.textAlign,
+                  backgroundColor: obj.backgroundColor,
+                });
               }}
               onChangeWidth={(w) => {
                 const set = new Set(selectedIds);

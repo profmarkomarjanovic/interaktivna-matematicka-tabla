@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import katex from 'katex';
 import { worldToScreen } from '../board/geometry';
-import { Camera } from '../board/types';
+import { DEFAULT_TEXT_STYLE, TextStyleState } from '../board/textStyles';
+import { Camera, TextAlign } from '../board/types';
 import { Translations } from '../i18n';
+import { TextFormatBar } from './TextFormatBar';
 
 export interface InlineEditorState {
   id?: string; // present when editing an existing TextObj
@@ -12,14 +14,22 @@ export interface InlineEditorState {
   initialValue: string;
   color: string;
   fontSize: number;
+  fontFamily?: string;
+  fontWeight?: 'normal' | 'bold';
+  fontStyle?: 'normal' | 'italic';
+  textDecoration?: 'none' | 'underline' | 'line-through';
+  textAlign?: TextAlign;
+  backgroundColor?: string;
 }
 
 interface InlineTextEditorProps {
   editor: InlineEditorState;
   camera: Camera;
+  colors: string[];
   t: Translations;
   onValueChange?: (value: string) => void;
-  onCommit: (value: string) => void;
+  onStyleChange?: (style: TextStyleState) => void;
+  onCommit: (value: string, style?: TextStyleState) => void;
   onCancel: () => void;
 }
 
@@ -43,21 +53,70 @@ const MATH_QUICK_INSERT = [
 export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
   editor,
   camera,
+  colors,
   t,
   onValueChange,
+  onStyleChange,
   onCommit,
   onCancel,
 }) => {
   const [value, setValue] = useState(editor.initialValue);
+  const [textStyle, setTextStyle] = useState<TextStyleState>(() => ({
+    fontFamily: editor.fontFamily ?? DEFAULT_TEXT_STYLE.fontFamily,
+    fontSize: editor.fontSize,
+    fontWeight: editor.fontWeight ?? DEFAULT_TEXT_STYLE.fontWeight,
+    fontStyle: editor.fontStyle ?? DEFAULT_TEXT_STYLE.fontStyle,
+    textDecoration: editor.textDecoration ?? DEFAULT_TEXT_STYLE.textDecoration,
+    textAlign: editor.textAlign ?? DEFAULT_TEXT_STYLE.textAlign,
+    color: editor.color,
+    backgroundColor: editor.backgroundColor,
+  }));
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const onValueChangeRef = useRef(onValueChange);
   onValueChangeRef.current = onValueChange;
+  const onStyleChangeRef = useRef(onStyleChange);
+  onStyleChangeRef.current = onStyleChange;
 
   useEffect(() => {
     setValue(editor.initialValue);
     onValueChangeRef.current?.(editor.initialValue);
   }, [editor.initialValue, editor.id, editor.x, editor.y]);
+
+  useEffect(() => {
+    const nextStyle: TextStyleState = {
+      fontFamily: editor.fontFamily ?? DEFAULT_TEXT_STYLE.fontFamily,
+      fontSize: editor.fontSize,
+      fontWeight: editor.fontWeight ?? DEFAULT_TEXT_STYLE.fontWeight,
+      fontStyle: editor.fontStyle ?? DEFAULT_TEXT_STYLE.fontStyle,
+      textDecoration: editor.textDecoration ?? DEFAULT_TEXT_STYLE.textDecoration,
+      textAlign: editor.textAlign ?? DEFAULT_TEXT_STYLE.textAlign,
+      color: editor.color,
+      backgroundColor: editor.backgroundColor,
+    };
+    setTextStyle(nextStyle);
+    onStyleChangeRef.current?.(nextStyle);
+  }, [
+    editor.id,
+    editor.x,
+    editor.y,
+    editor.fontFamily,
+    editor.fontSize,
+    editor.fontWeight,
+    editor.fontStyle,
+    editor.textDecoration,
+    editor.textAlign,
+    editor.color,
+    editor.backgroundColor,
+  ]);
+
+  const updateTextStyle = (patch: Partial<TextStyleState>) => {
+    setTextStyle((prev) => {
+      const next = { ...prev, ...patch };
+      onStyleChangeRef.current?.(next);
+      return next;
+    });
+  };
 
   useEffect(() => {
     const el = editor.isKatex ? inputRef.current : textareaRef.current;
@@ -82,49 +141,98 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
   if (!editor.isKatex) {
     const lines = Math.max(1, value.split('\n').length);
     const maxCols = Math.max(8, ...value.split('\n').map((l) => l.length + 2));
+    const toolbarLeft = Math.max(12, Math.min(typeof window !== 'undefined' ? window.innerWidth - 520 : sp.x, sp.x));
+    const toolbarTop = Math.max(12, sp.y - 46);
     return (
-      <div
-        style={{
-          position: 'absolute',
-          left: sp.x,
-          top: sp.y,
-          transform: `scale(${camera.zoom})`,
-          transformOrigin: 'top left',
-          zIndex: 40,
-        }}
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        <textarea
-          ref={textareaRef}
-          value={value}
-          rows={lines}
-          cols={Math.min(48, maxCols)}
-          onChange={(e) => {
-            const next = e.target.value;
-            setValue(next);
-            onValueChange?.(next);
-          }}
-          onKeyDown={(e) => {
-            e.stopPropagation();
-            if (e.key === 'Escape') {
-              e.preventDefault();
-              if (value.trim()) onCommit(value);
-              else onCancel();
-            } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-              e.preventDefault();
-              if (value.trim()) onCommit(value);
-              else onCancel();
-            }
-          }}
+      <>
+        {/* Word-style formatting bar above the active text editor */}
+        <div
           style={{
-            color: editor.color,
-            fontSize: `${editor.fontSize}px`,
-            lineHeight: 1.35,
+            position: 'absolute',
+            left: toolbarLeft,
+            top: toolbarTop,
+            zIndex: 45,
           }}
-          className="bg-white/85 backdrop-blur-xs border-2 border-blue-500 rounded-lg px-2 py-1 font-medium outline-none resize-none shadow-md min-w-[110px]"
-          placeholder="..."
-        />
-      </div>
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <TextFormatBar
+            style={textStyle}
+            colors={colors}
+            onChange={updateTextStyle}
+            onResetDefault={() => updateTextStyle({ ...DEFAULT_TEXT_STYLE })}
+            onFocusBack={() => textareaRef.current?.focus()}
+          />
+        </div>
+
+        <div
+          style={{
+            position: 'absolute',
+            left: sp.x,
+            top: sp.y,
+            transform: `scale(${camera.zoom})`,
+            transformOrigin: 'top left',
+            zIndex: 40,
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <textarea
+            ref={textareaRef}
+            value={value}
+            rows={lines}
+            cols={Math.min(48, maxCols)}
+            onChange={(e) => {
+              const next = e.target.value;
+              setValue(next);
+              onValueChange?.(next);
+            }}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+                const lower = e.key.toLowerCase();
+                if (lower === 'b') {
+                  e.preventDefault();
+                  updateTextStyle({ fontWeight: textStyle.fontWeight === 'bold' ? 'normal' : 'bold' });
+                  return;
+                }
+                if (lower === 'i') {
+                  e.preventDefault();
+                  updateTextStyle({ fontStyle: textStyle.fontStyle === 'italic' ? 'normal' : 'italic' });
+                  return;
+                }
+                if (lower === 'u') {
+                  e.preventDefault();
+                  updateTextStyle({
+                    textDecoration: textStyle.textDecoration === 'underline' ? 'none' : 'underline',
+                  });
+                  return;
+                }
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                if (value.trim()) onCommit(value, textStyle);
+                else onCancel();
+              } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                e.preventDefault();
+                if (value.trim()) onCommit(value, textStyle);
+                else onCancel();
+              }
+            }}
+            style={{
+              color: textStyle.color,
+              fontSize: `${textStyle.fontSize}px`,
+              fontFamily: textStyle.fontFamily,
+              fontWeight: textStyle.fontWeight,
+              fontStyle: textStyle.fontStyle,
+              textDecoration: textStyle.textDecoration,
+              textAlign: textStyle.textAlign,
+              backgroundColor: textStyle.backgroundColor ?? 'rgba(255,255,255,0.88)',
+              lineHeight: 1.35,
+            }}
+            className="backdrop-blur-xs border-2 border-blue-500 rounded-lg px-2 py-1 outline-none resize-none shadow-md min-w-[120px]"
+            placeholder="..."
+          />
+        </div>
+      </>
     );
   }
 

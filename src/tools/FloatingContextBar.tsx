@@ -1,8 +1,10 @@
 import React from 'react';
-import { Copy, Sigma, Trash2, Wand2 } from 'lucide-react';
+import { Copy, Edit3, Sigma, Trash2, Wand2 } from 'lucide-react';
 import { getSelectionBounds, worldToScreen } from '../board/geometry';
-import { BoardObject, Camera } from '../board/types';
+import { DEFAULT_TEXT_STYLE, TextStyleState } from '../board/textStyles';
+import { BoardObject, Camera, TextObj } from '../board/types';
 import { Translations } from '../i18n';
+import { TextFormatBar } from './TextFormatBar';
 
 interface FloatingContextBarProps {
   selectedObjects: BoardObject[];
@@ -12,6 +14,8 @@ interface FloatingContextBarProps {
   onChangeColor: (color: string) => void;
   onChangeWidth: (width: number) => void;
   onToggleDashed: () => void;
+  onChangeTextStyle?: (patch: Partial<TextStyleState>) => void;
+  onEditText?: (obj: TextObj) => void;
   onConvertToFormula: () => void;
   onRemoveImageBackground?: () => void;
   onDuplicate: () => void;
@@ -26,6 +30,8 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
   onChangeColor,
   onChangeWidth,
   onToggleDashed,
+  onChangeTextStyle,
+  onEditText,
   onConvertToFormula,
   onRemoveImageBackground,
   onDuplicate,
@@ -38,10 +44,78 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
   const topLeft = worldToScreen({ x: bounds.cx, y: bounds.y }, camera);
   const hasInk = selectedObjects.some((o) => o.type === 'freehand');
   const isSingleImage = selectedObjects.length === 1 && selectedObjects[0].type === 'image';
+  const plainTextObjects = selectedObjects.filter(
+    (o): o is TextObj => o.type === 'text' && !o.isKatex
+  );
+  const isPlainTextSelection =
+    plainTextObjects.length > 0 && plainTextObjects.length === selectedObjects.length;
   const first = selectedObjects[0];
 
   const top = Math.max(12, topLeft.y - 68);
-  const left = Math.max(180, topLeft.x);
+  const left = Math.max(isPlainTextSelection ? 280 : 180, topLeft.x);
+
+  if (isPlainTextSelection && onChangeTextStyle) {
+    const firstText = plainTextObjects[0];
+    const currentStyle: TextStyleState = {
+      fontFamily: firstText.fontFamily ?? DEFAULT_TEXT_STYLE.fontFamily,
+      fontSize: firstText.fontSize,
+      fontWeight: firstText.fontWeight ?? DEFAULT_TEXT_STYLE.fontWeight,
+      fontStyle: firstText.fontStyle ?? DEFAULT_TEXT_STYLE.fontStyle,
+      textDecoration: firstText.textDecoration ?? DEFAULT_TEXT_STYLE.textDecoration,
+      textAlign: firstText.textAlign ?? DEFAULT_TEXT_STYLE.textAlign,
+      color: firstText.color,
+      backgroundColor: firstText.backgroundColor,
+    };
+
+    return (
+      <div
+        style={{
+          position: 'absolute',
+          left,
+          top,
+          transform: 'translateX(-50%)',
+          zIndex: 35,
+        }}
+        onPointerDown={(e) => e.stopPropagation()}
+        className="flex items-center gap-1.5"
+      >
+        <TextFormatBar
+          style={currentStyle}
+          colors={colors}
+          onChange={onChangeTextStyle}
+          onResetDefault={() => onChangeTextStyle({ ...DEFAULT_TEXT_STYLE })}
+        />
+        <div className="flex items-center gap-1 px-1.5 py-1.5 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 shadow-xl">
+          {plainTextObjects.length === 1 && onEditText && (
+            <button
+              type="button"
+              onClick={() => onEditText(firstText)}
+              title="Izmeni tekst"
+              className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-600 transition"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onDuplicate}
+            title={t.duplicate}
+            className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 transition"
+          >
+            <Copy className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onDelete}
+            title={t.deleteSelected}
+            className="p-1.5 rounded-lg hover:bg-rose-100 text-rose-600 transition"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

@@ -52,6 +52,12 @@ export const KatexOverlay: React.FC<KatexOverlayProps> = ({
               transformOrigin: 'top left',
               color: obj.color,
               fontSize: `${obj.fontSize}px`,
+              fontFamily: obj.isKatex ? undefined : obj.fontFamily,
+              fontWeight: obj.isKatex ? undefined : obj.fontWeight ?? 'normal',
+              fontStyle: obj.isKatex ? undefined : obj.fontStyle ?? 'normal',
+              textDecoration: obj.isKatex ? undefined : obj.textDecoration ?? 'none',
+              textAlign: obj.isKatex ? undefined : obj.textAlign ?? 'left',
+              backgroundColor: obj.isKatex ? undefined : obj.backgroundColor,
               lineHeight: obj.isKatex ? undefined : 1.35,
               opacity: obj.opacity ?? 1,
             }}
@@ -62,7 +68,7 @@ export const KatexOverlay: React.FC<KatexOverlayProps> = ({
             {obj.isKatex ? (
               <span dangerouslySetInnerHTML={{ __html: html }} />
             ) : (
-              <span className="font-medium">{obj.text}</span>
+              <span>{obj.text}</span>
             )}
           </div>
         );
