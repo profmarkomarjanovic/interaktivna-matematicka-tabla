@@ -531,9 +531,31 @@ export function getObjectBounds(obj: BoardObject): BBox {
     }
     case 'text': {
       const lines = obj.text.split('\n');
-      const maxChars = Math.max(1, ...lines.map((l) => l.length));
-      const w = Math.max(44, maxChars * obj.fontSize * (obj.isKatex ? 0.65 : 0.58));
-      const h = Math.max(24, lines.length * obj.fontSize * 1.45);
+      let w = 44;
+      if (!obj.isKatex && typeof document !== 'undefined') {
+        const canvas =
+          (getObjectBounds as unknown as { _measureCanvas?: HTMLCanvasElement })._measureCanvas ??
+          document.createElement('canvas');
+        (getObjectBounds as unknown as { _measureCanvas?: HTMLCanvasElement })._measureCanvas = canvas;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          const style = obj.fontStyle ?? 'normal';
+          const weight = obj.fontWeight ?? 'normal';
+          const family = obj.fontFamily ?? "'Inter', 'Segoe UI', system-ui, sans-serif";
+          ctx.font = `${style} ${weight} ${obj.fontSize}px ${family}`;
+          const maxLineW = Math.max(0, ...lines.map((l) => ctx.measureText(l).width));
+          // Match KatexOverlay px-1.5 (12px)
+          w = Math.max(32, Math.ceil(maxLineW) + 14);
+        } else {
+          const maxChars = Math.max(1, ...lines.map((l) => l.length));
+          w = Math.max(44, maxChars * obj.fontSize * 0.58);
+        }
+      } else {
+        const maxChars = Math.max(1, ...lines.map((l) => l.length));
+        w = Math.max(44, maxChars * obj.fontSize * (obj.isKatex ? 0.65 : 0.58));
+      }
+      const lineH = obj.isKatex ? obj.fontSize * 1.45 : obj.fontSize * 1.35;
+      const h = Math.max(24, Math.ceil(lines.length * lineH) + 6);
       // KatexOverlay renders at (x, y) anchored at top-left
       return {
         x: obj.x,
@@ -806,13 +828,15 @@ export function scaleObjectInBounds(
         ...obj,
         points: obj.points.map((p) => ({ ...p, x: mapX(p.x), y: mapY(p.y) })),
       };
-    case 'text':
+    case 'text': {
+      const factor = Math.abs(sy - 1) >= Math.abs(sx - 1) ? sy : sx;
       return {
         ...obj,
         x: mapX(obj.x),
         y: mapY(obj.y),
-        fontSize: Math.max(10, Math.round(obj.fontSize * Math.max(0.5, sy))),
+        fontSize: Math.max(10, Math.min(96, Math.round(obj.fontSize * Math.max(0.5, factor)))),
       };
+    }
     case 'image':
       return {
         ...obj,

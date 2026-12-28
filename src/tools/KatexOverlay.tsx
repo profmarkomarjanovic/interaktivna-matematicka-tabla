@@ -61,9 +61,9 @@ export const KatexOverlay: React.FC<KatexOverlayProps> = ({
               lineHeight: obj.isKatex ? undefined : 1.35,
               opacity: obj.opacity ?? 1,
             }}
-            className={`px-1.5 py-0.5 rounded whitespace-pre-wrap ${
-              isSelected ? 'ring-2 ring-blue-500 bg-blue-50/60' : ''
-            }`}
+            className={`px-1.5 py-0.5 rounded ${
+              obj.isKatex ? 'whitespace-pre-wrap' : 'whitespace-pre'
+            } ${isSelected ? 'ring-2 ring-blue-500 bg-blue-50/60' : ''}`}
           >
             {obj.isKatex ? (
               <span dangerouslySetInnerHTML={{ __html: html }} />

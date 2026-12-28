@@ -139,10 +139,17 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
   }
 
   if (!editor.isKatex) {
-    const lines = Math.max(1, value.split('\n').length);
-    const maxCols = Math.max(8, ...value.split('\n').map((l) => l.length + 2));
     const toolbarLeft = Math.max(12, Math.min(typeof window !== 'undefined' ? window.innerWidth - 520 : sp.x, sp.x));
     const toolbarTop = Math.max(12, sp.y - 46);
+    const sharedTextStyle: React.CSSProperties = {
+      fontSize: `${textStyle.fontSize}px`,
+      fontFamily: textStyle.fontFamily,
+      fontWeight: textStyle.fontWeight,
+      fontStyle: textStyle.fontStyle,
+      textDecoration: textStyle.textDecoration,
+      textAlign: textStyle.textAlign,
+      lineHeight: 1.35,
+    };
     return (
       <>
         {/* Word-style formatting bar above the active text editor */}
@@ -175,62 +182,72 @@ export const InlineTextEditor: React.FC<InlineTextEditorProps> = ({
           }}
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <textarea
-            ref={textareaRef}
-            value={value}
-            rows={lines}
-            cols={Math.min(48, maxCols)}
-            onChange={(e) => {
-              const next = e.target.value;
-              setValue(next);
-              onValueChange?.(next);
-            }}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-                const lower = e.key.toLowerCase();
-                if (lower === 'b') {
-                  e.preventDefault();
-                  updateTextStyle({ fontWeight: textStyle.fontWeight === 'bold' ? 'normal' : 'bold' });
-                  return;
+          <div className="inline-grid relative">
+            {/* Mirror sizer: expands box automatically in width and height without wrapping or clipping */}
+            <div
+              aria-hidden="true"
+              style={{
+                ...sharedTextStyle,
+                gridArea: '1 / 1',
+                whiteSpace: 'pre',
+              }}
+              className="invisible px-2 py-1 border-2 border-transparent min-w-[120px]"
+            >
+              {value + (value.endsWith('\n') || value === '' ? '\u200b' : '') + '  '}
+            </div>
+
+            <textarea
+              ref={textareaRef}
+              value={value}
+              wrap="off"
+              onChange={(e) => {
+                const next = e.target.value;
+                setValue(next);
+                onValueChange?.(next);
+              }}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+                  const lower = e.key.toLowerCase();
+                  if (lower === 'b') {
+                    e.preventDefault();
+                    updateTextStyle({ fontWeight: textStyle.fontWeight === 'bold' ? 'normal' : 'bold' });
+                    return;
+                  }
+                  if (lower === 'i') {
+                    e.preventDefault();
+                    updateTextStyle({ fontStyle: textStyle.fontStyle === 'italic' ? 'normal' : 'italic' });
+                    return;
+                  }
+                  if (lower === 'u') {
+                    e.preventDefault();
+                    updateTextStyle({
+                      textDecoration: textStyle.textDecoration === 'underline' ? 'none' : 'underline',
+                    });
+                    return;
+                  }
                 }
-                if (lower === 'i') {
+                if (e.key === 'Escape') {
                   e.preventDefault();
-                  updateTextStyle({ fontStyle: textStyle.fontStyle === 'italic' ? 'normal' : 'italic' });
-                  return;
-                }
-                if (lower === 'u') {
+                  if (value.trim()) onCommit(value, textStyle);
+                  else onCancel();
+                } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                   e.preventDefault();
-                  updateTextStyle({
-                    textDecoration: textStyle.textDecoration === 'underline' ? 'none' : 'underline',
-                  });
-                  return;
+                  if (value.trim()) onCommit(value, textStyle);
+                  else onCancel();
                 }
-              }
-              if (e.key === 'Escape') {
-                e.preventDefault();
-                if (value.trim()) onCommit(value, textStyle);
-                else onCancel();
-              } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                e.preventDefault();
-                if (value.trim()) onCommit(value, textStyle);
-                else onCancel();
-              }
-            }}
-            style={{
-              color: textStyle.color,
-              fontSize: `${textStyle.fontSize}px`,
-              fontFamily: textStyle.fontFamily,
-              fontWeight: textStyle.fontWeight,
-              fontStyle: textStyle.fontStyle,
-              textDecoration: textStyle.textDecoration,
-              textAlign: textStyle.textAlign,
-              backgroundColor: textStyle.backgroundColor ?? 'rgba(255,255,255,0.88)',
-              lineHeight: 1.35,
-            }}
-            className="backdrop-blur-xs border-2 border-blue-500 rounded-lg px-2 py-1 outline-none resize-none shadow-md min-w-[120px]"
-            placeholder="..."
-          />
+              }}
+              style={{
+                ...sharedTextStyle,
+                gridArea: '1 / 1',
+                color: textStyle.color,
+                backgroundColor: textStyle.backgroundColor ?? 'rgba(255,255,255,0.88)',
+                whiteSpace: 'pre',
+              }}
+              className="w-full h-full overflow-hidden backdrop-blur-xs border-2 border-blue-500 rounded-lg px-2 py-1 outline-none resize-none shadow-md min-w-[120px]"
+              placeholder="..."
+            />
+          </div>
         </div>
       </>
     );
