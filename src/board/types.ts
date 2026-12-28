@@ -16,11 +16,18 @@ export type ToolType =
   | 'ray'
   | 'line'
   | 'arrow'
+  | 'angle'
   | 'circle'
+  | 'ellipse'
+  | 'rectangle'
   | 'polygon'
   | 'dimension'
   | 'text'
   | 'katex';
+
+export type StrokeStyle = 'solid' | 'dashed' | 'dotted';
+export type PolygonMode = 'freehand' | 'regular';
+export type CircleMode = 'center' | 'bbox';
 
 export interface Vec2 {
   x: number;
@@ -36,6 +43,13 @@ export interface BaseBoardObject {
   color: string;
   width: number;
   dashed?: boolean;
+  strokeStyle?: StrokeStyle;
+  opacity?: number;
+  zIndex?: number;
+  locked?: boolean;
+  visible?: boolean;
+  rotation?: number; // radians
+  groupId?: string;
   label?: string;
 }
 
@@ -68,10 +82,41 @@ export interface CircleObj extends BaseBoardObject {
   cx: number;
   cy: number;
   r: number;
+  fillColor?: string;
   startAngle?: number;
   endAngle?: number;
   showRadius?: boolean;
   angleMarkTicks?: 0 | 1 | 2 | 3;
+}
+
+export interface EllipseObj extends BaseBoardObject {
+  type: 'ellipse';
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  fillColor?: string;
+  showRadius?: boolean;
+}
+
+export interface RectangleObj extends BaseBoardObject {
+  type: 'rectangle';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  fillColor?: string;
+  showDimensions?: boolean;
+}
+
+export interface AngleObj extends BaseBoardObject {
+  type: 'angle';
+  cx: number;
+  cy: number;
+  r: number;
+  startAngle: number;
+  endAngle: number;
+  showDegrees?: boolean;
 }
 
 export interface PolygonObj extends BaseBoardObject {
@@ -96,6 +141,7 @@ export interface TextObj extends BaseBoardObject {
   text: string;
   fontSize: number;
   isKatex?: boolean;
+  sourceStrokeIds?: string[];
 }
 
 export interface ImageObj extends BaseBoardObject {
@@ -112,6 +158,9 @@ export type BoardObject =
   | FreehandObj
   | SegmentObj
   | CircleObj
+  | EllipseObj
+  | RectangleObj
+  | AngleObj
   | PolygonObj
   | DimensionObj
   | TextObj
@@ -121,6 +170,15 @@ export interface Camera {
   x: number;
   y: number;
   zoom: number;
+}
+
+export interface BBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  cx: number;
+  cy: number;
 }
 
 export interface RulerState {

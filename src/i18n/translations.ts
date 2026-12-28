@@ -19,11 +19,24 @@ export interface Translations {
   ray: string;
   line: string;
   arrow: string;
+  angleTool: string;
   circle: string;
+  ellipse: string;
+  rectangle: string;
   polygon: string;
+  polygonFreehand: string;
+  polygonRegular: string;
+  polygonSides: string;
+  fillShape: string;
   dimension: string;
   text: string;
   katex: string;
+  convertToFormula: string;
+  recognizingFormula: string;
+  duplicate: string;
+  bringToFront: string;
+  sendToBack: string;
+  shortcutsTitle: string;
   // Instruments
   instruments: string;
   ruler: string;
@@ -132,20 +145,33 @@ export const translations: Record<ScriptType, Translations> = {
     cyrl: 'Ћирилица',
     latn: 'Латиница',
     tools: 'Алати',
-    select: 'Избор',
-    pan: 'Рука (померање)',
-    pen: 'Фломастер / оловка',
-    eraser: 'Гумица',
-    point: 'Тачка',
-    segment: 'Дуж',
+    select: 'Избор (Alt+V / Esc)',
+    pan: 'Рука / Померање (Alt+H / Space)',
+    pen: 'Оловка (Alt+P)',
+    eraser: 'Гумица (Alt+E)',
+    point: 'Тачка (Alt+D)',
+    segment: 'Дуж (Alt+L)',
     ray: 'Полуправа',
     line: 'Права',
-    arrow: 'Стрелица',
-    circle: 'Кружница',
-    polygon: 'Многоугао',
+    arrow: 'Стрелица (Alt+A)',
+    angleTool: 'Угао / Лук',
+    circle: 'Кружница (Alt+C)',
+    ellipse: 'Елипса',
+    rectangle: 'Правоугаоник (Alt+R)',
+    polygon: 'Многоугао (Alt+G)',
+    polygonFreehand: 'Темена',
+    polygonRegular: 'Правилан',
+    polygonSides: 'Страница',
+    fillShape: 'Испуна',
     dimension: 'Кота (мера)',
-    text: 'Текст',
-    katex: 'Формула (KaTeX)',
+    text: 'Текст (Alt+T)',
+    katex: 'Формула Σ (Alt+M)',
+    convertToFormula: 'Претвори у формулу (Σ)',
+    recognizingFormula: 'Препознајем формулу...',
+    duplicate: 'Дуплирај',
+    bringToFront: 'На врх',
+    sendToBack: 'На дно',
+    shortcutsTitle: 'Пречице на тастатури',
     instruments: 'Прибор',
     ruler: 'Лењир',
     triangle45: 'Троугао 45°',
@@ -241,20 +267,33 @@ export const translations: Record<ScriptType, Translations> = {
     cyrl: 'Ćirilica',
     latn: 'Latinica',
     tools: 'Alati',
-    select: 'Izbor',
-    pan: 'Ruka (pomeranje)',
-    pen: 'Flomaster / olovka',
-    eraser: 'Gumica',
-    point: 'Tačka',
-    segment: 'Duž',
+    select: 'Izbor (Alt+V / Esc)',
+    pan: 'Ruka / Pomeranje (Alt+H / Space)',
+    pen: 'Olovka (Alt+P)',
+    eraser: 'Gumica (Alt+E)',
+    point: 'Tačka (Alt+D)',
+    segment: 'Duž (Alt+L)',
     ray: 'Poluprava',
     line: 'Prava',
-    arrow: 'Strelica',
-    circle: 'Kružnica',
-    polygon: 'Mnogougao',
+    arrow: 'Strelica (Alt+A)',
+    angleTool: 'Ugao / Luk',
+    circle: 'Kružnica (Alt+C)',
+    ellipse: 'Elipsa',
+    rectangle: 'Pravougaonik (Alt+R)',
+    polygon: 'Mnogougao (Alt+G)',
+    polygonFreehand: 'Temena',
+    polygonRegular: 'Pravilan',
+    polygonSides: 'Stranica',
+    fillShape: 'Ispuna',
     dimension: 'Kota (mera)',
-    text: 'Tekst',
-    katex: 'Formula (KaTeX)',
+    text: 'Tekst (Alt+T)',
+    katex: 'Formula Σ (Alt+M)',
+    convertToFormula: 'Pretvori u formulu (Σ)',
+    recognizingFormula: 'Prepoznajem formulu...',
+    duplicate: 'Dupliraj',
+    bringToFront: 'Na vrh',
+    sendToBack: 'Na dno',
+    shortcutsTitle: 'Prečice na tastaturi',
     instruments: 'Pribor',
     ruler: 'Lenjir',
     triangle45: 'Trougao 45°',

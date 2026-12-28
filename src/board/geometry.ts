@@ -1,4 +1,5 @@
 import {
+  BBox,
   BackgroundType,
   BoardObject,
   Camera,
@@ -24,8 +25,98 @@ export function screenToWorld(pt: Vec2, cam: Camera): Vec2 {
   };
 }
 
+export function zoomAtScreenPoint(
+  cam: Camera,
+  screenPt: Vec2,
+  factor: number,
+  minZoom = 0.25,
+  maxZoom = 4
+): Camera {
+  const newZoom = Math.max(minZoom, Math.min(maxZoom, cam.zoom * factor));
+  const worldBefore = screenToWorld(screenPt, cam);
+  return {
+    x: screenPt.x - worldBefore.x * newZoom,
+    y: screenPt.y - worldBefore.y * newZoom,
+    zoom: newZoom,
+  };
+}
+
 export function dist(a: Vec2, b: Vec2): number {
   return Math.hypot(b.x - a.x, b.y - a.y);
+}
+
+export function rotatePoint(pt: Vec2, center: Vec2, angle: number): Vec2 {
+  if (Math.abs(angle) < 1e-9) return pt;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const dx = pt.x - center.x;
+  const dy = pt.y - center.y;
+  return {
+    x: center.x + dx * cos - dy * sin,
+    y: center.y + dx * sin + dy * cos,
+  };
+}
+
+export function normalizeRect(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): { x: number; y: number; w: number; h: number } {
+  return {
+    x: Math.min(x1, x2),
+    y: Math.min(y1, y2),
+    w: Math.abs(x2 - x1),
+    h: Math.abs(y2 - y1),
+  };
+}
+
+export function snapAnglePoint(origin: Vec2, target: Vec2, stepDeg = 15): Vec2 {
+  const dx = target.x - origin.x;
+  const dy = target.y - origin.y;
+  const r = Math.hypot(dx, dy);
+  if (r < 1e-6) return target;
+  const stepRad = (stepDeg * Math.PI) / 180;
+  const snappedAngle = Math.round(Math.atan2(dy, dx) / stepRad) * stepRad;
+  return {
+    x: origin.x + Math.cos(snappedAngle) * r,
+    y: origin.y + Math.sin(snappedAngle) * r,
+  };
+}
+
+export function createRegularPolygonPoints(
+  cx: number,
+  cy: number,
+  radius: number,
+  sides: number,
+  startAngle = -Math.PI / 2
+): Vec2[] {
+  const n = Math.max(3, Math.round(sides));
+  const pts: Vec2[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = startAngle + (i * 2 * Math.PI) / n;
+    pts.push({
+      x: cx + Math.cos(a) * radius,
+      y: cy + Math.sin(a) * radius,
+    });
+  }
+  return pts;
+}
+
+export function pointInPolygon(pt: Vec2, polygon: Vec2[]): boolean {
+  if (polygon.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = polygon[i].x;
+    const yi = polygon[i].y;
+    const xj = polygon[j].x;
+    const yj = polygon[j].y;
+    const intersect =
+      yi > pt.y !== yj > pt.y &&
+      pt.x < ((xj - xi) * (pt.y - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
 }
 
 export function distToSegment(p: Vec2, a: Vec2, b: Vec2): { distance: number; closest: Vec2 } {
@@ -153,7 +244,7 @@ export function getInstrumentEdges(instruments: InstrumentsState): Array<{ a: Ve
   if (instruments.triangle90.visible) {
     const { x, y, angle, sizeCm } = instruments.triangle90;
     const base = sizeCm * PX_PER_CM;
-    const height = base * Math.tan(Math.PI / 3); // 30-60-90 triangle
+    const height = base * Math.tan(Math.PI / 3);
     const p0 = { x, y };
     const p1 = { x: x + Math.cos(angle) * base, y: y + Math.sin(angle) * base };
     const p2 = {
@@ -198,6 +289,7 @@ export function snapPoint(
     const circles: Array<{ c: Vec2; r: number }> = [];
 
     for (const obj of objects) {
+      if (obj.visible === false) continue;
       if (obj.type === 'point') {
         const d = dist(worldPt, obj);
         if (d < bestDist) {
@@ -233,6 +325,23 @@ export function snapPoint(
           bestDist = dc;
           bestResult = { point: c, kind: 'endpoint' };
         }
+      } else if (obj.type === 'rectangle') {
+        const corners = [
+          { x: obj.x, y: obj.y },
+          { x: obj.x + obj.w, y: obj.y },
+          { x: obj.x + obj.w, y: obj.y + obj.h },
+          { x: obj.x, y: obj.y + obj.h },
+        ];
+        for (let i = 0; i < 4; i++) {
+          const p = corners[i];
+          const next = corners[(i + 1) % 4];
+          segments.push({ a: p, b: next });
+          const dp = dist(worldPt, p);
+          if (dp < bestDist) {
+            bestDist = dp;
+            bestResult = { point: p, kind: 'endpoint' };
+          }
+        }
       } else if (obj.type === 'polygon') {
         for (let i = 0; i < obj.points.length; i++) {
           const p = obj.points[i];
@@ -247,7 +356,6 @@ export function snapPoint(
       }
     }
 
-    // Intersections (limit to reasonable count for 60fps)
     if (segments.length + circles.length <= 60) {
       for (let i = 0; i < segments.length; i++) {
         for (let j = i + 1; j < segments.length; j++) {
@@ -304,7 +412,170 @@ export function snapPoint(
   return { point: worldPt, kind: 'none' };
 }
 
+function normalizeAngle(a: number): number {
+  let res = a % (Math.PI * 2);
+  if (res < 0) res += Math.PI * 2;
+  return res;
+}
+
+function isAngleInArc(angle: number, start: number, end: number): boolean {
+  const a = normalizeAngle(angle);
+  const s = normalizeAngle(start);
+  const e = normalizeAngle(end);
+  if (s <= e) return a >= s - 0.08 && a <= e + 0.08;
+  return a >= s - 0.08 || a <= e + 0.08;
+}
+
+export function getObjectBounds(obj: BoardObject): BBox {
+  switch (obj.type) {
+    case 'point': {
+      const r = obj.radius ?? 5;
+      return { x: obj.x - r, y: obj.y - r, w: r * 2, h: r * 2, cx: obj.x, cy: obj.y };
+    }
+    case 'segment': {
+      const x = Math.min(obj.x1, obj.x2);
+      const y = Math.min(obj.y1, obj.y2);
+      const w = Math.max(2, Math.abs(obj.x2 - obj.x1));
+      const h = Math.max(2, Math.abs(obj.y2 - obj.y1));
+      return { x, y, w, h, cx: x + w / 2, cy: y + h / 2 };
+    }
+    case 'circle':
+      return {
+        x: obj.cx - obj.r,
+        y: obj.cy - obj.r,
+        w: obj.r * 2,
+        h: obj.r * 2,
+        cx: obj.cx,
+        cy: obj.cy,
+      };
+    case 'ellipse':
+      return {
+        x: obj.cx - obj.rx,
+        y: obj.cy - obj.ry,
+        w: obj.rx * 2,
+        h: obj.ry * 2,
+        cx: obj.cx,
+        cy: obj.cy,
+      };
+    case 'rectangle':
+      return {
+        x: obj.x,
+        y: obj.y,
+        w: obj.w,
+        h: obj.h,
+        cx: obj.x + obj.w / 2,
+        cy: obj.y + obj.h / 2,
+      };
+    case 'angle':
+      return {
+        x: obj.cx - obj.r,
+        y: obj.cy - obj.r,
+        w: obj.r * 2,
+        h: obj.r * 2,
+        cx: obj.cx,
+        cy: obj.cy,
+      };
+    case 'polygon': {
+      if (obj.points.length === 0) return { x: 0, y: 0, w: 0, h: 0, cx: 0, cy: 0 };
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const p of obj.points) {
+        if (p.x < minX) minX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y > maxY) maxY = p.y;
+      }
+      const w = Math.max(2, maxX - minX);
+      const h = Math.max(2, maxY - minY);
+      return { x: minX, y: minY, w, h, cx: minX + w / 2, cy: minY + h / 2 };
+    }
+    case 'freehand': {
+      if (obj.points.length === 0) return { x: 0, y: 0, w: 0, h: 0, cx: 0, cy: 0 };
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const p of obj.points) {
+        if (p.x < minX) minX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y > maxY) maxY = p.y;
+      }
+      const w = Math.max(2, maxX - minX);
+      const h = Math.max(2, maxY - minY);
+      return { x: minX, y: minY, w, h, cx: minX + w / 2, cy: minY + h / 2 };
+    }
+    case 'dimension': {
+      const dx = obj.x2 - obj.x1;
+      const dy = obj.y2 - obj.y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+      const pts = [
+        { x: obj.x1, y: obj.y1 },
+        { x: obj.x2, y: obj.y2 },
+        { x: obj.x1 + nx * obj.offset, y: obj.y1 + ny * obj.offset },
+        { x: obj.x2 + nx * obj.offset, y: obj.y2 + ny * obj.offset },
+      ];
+      const xs = pts.map((p) => p.x);
+      const ys = pts.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const minY = Math.min(...ys);
+      const maxX = Math.max(...xs);
+      const maxY = Math.max(...ys);
+      const w = Math.max(2, maxX - minX);
+      const h = Math.max(2, maxY - minY);
+      return { x: minX, y: minY, w, h, cx: minX + w / 2, cy: minY + h / 2 };
+    }
+    case 'text': {
+      const lines = obj.text.split('\n');
+      const maxChars = Math.max(1, ...lines.map((l) => l.length));
+      const w = Math.max(44, maxChars * obj.fontSize * (obj.isKatex ? 0.65 : 0.58));
+      const h = Math.max(24, lines.length * obj.fontSize * 1.45);
+      // KatexOverlay renders at (x, y) with translate(0, -50%)
+      return {
+        x: obj.x,
+        y: obj.y - h / 2,
+        w,
+        h,
+        cx: obj.x + w / 2,
+        cy: obj.y,
+      };
+    }
+    case 'image':
+      return {
+        x: obj.x,
+        y: obj.y,
+        w: obj.imgWidth,
+        h: obj.imgHeight,
+        cx: obj.x + obj.imgWidth / 2,
+        cy: obj.y + obj.imgHeight / 2,
+      };
+  }
+}
+
+export function getSelectionBounds(objects: BoardObject[]): BBox | null {
+  if (objects.length === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const obj of objects) {
+    const b = getObjectBounds(obj);
+    if (b.x < minX) minX = b.x;
+    if (b.y < minY) minY = b.y;
+    if (b.x + b.w > maxX) maxX = b.x + b.w;
+    if (b.y + b.h > maxY) maxY = b.y + b.h;
+  }
+  const w = maxX - minX;
+  const h = maxY - minY;
+  return { x: minX, y: minY, w, h, cx: minX + w / 2, cy: minY + h / 2 };
+}
+
 export function hitTestObject(worldPt: Vec2, obj: BoardObject, tolerance: number): boolean {
+  if (obj.visible === false) return false;
   switch (obj.type) {
     case 'point':
       return dist(worldPt, obj) <= tolerance + (obj.radius ?? 5);
@@ -314,13 +585,73 @@ export function hitTestObject(worldPt: Vec2, obj: BoardObject, tolerance: number
       }
       if (obj.kind === 'ray') {
         const res = distToLine(worldPt, { x: obj.x1, y: obj.y1 }, { x: obj.x2, y: obj.y2 });
-        return res.t >= 0 && res.distance <= tolerance;
+        return res.t >= -0.02 && res.distance <= tolerance;
       }
       return distToSegment(worldPt, { x: obj.x1, y: obj.y1 }, { x: obj.x2, y: obj.y2 }).distance <= tolerance;
     }
     case 'circle': {
-      const d = Math.abs(dist(worldPt, { x: obj.cx, y: obj.cy }) - obj.r);
-      return d <= tolerance;
+      const dToCenter = dist(worldPt, { x: obj.cx, y: obj.cy });
+      if (obj.fillColor && dToCenter <= obj.r) return true;
+      const borderHit = Math.abs(dToCenter - obj.r) <= tolerance;
+      if (!borderHit) return false;
+      if (obj.startAngle !== undefined && obj.endAngle !== undefined) {
+        const ang = Math.atan2(worldPt.y - obj.cy, worldPt.x - obj.cx);
+        return isAngleInArc(ang, obj.startAngle, obj.endAngle);
+      }
+      return true;
+    }
+    case 'ellipse': {
+      const localPt = obj.rotation
+        ? rotatePoint(worldPt, { x: obj.cx, y: obj.cy }, -obj.rotation)
+        : worldPt;
+      const rx = Math.max(1, obj.rx);
+      const ry = Math.max(1, obj.ry);
+      const norm = ((localPt.x - obj.cx) ** 2) / (rx ** 2) + ((localPt.y - obj.cy) ** 2) / (ry ** 2);
+      if (obj.fillColor && norm <= 1) return true;
+      // Approximate distance to ellipse boundary
+      const sqrtNorm = Math.sqrt(norm);
+      if (sqrtNorm < 1e-6) return false;
+      const approxDist = Math.abs(sqrtNorm - 1) * Math.min(rx, ry);
+      return approxDist <= tolerance;
+    }
+    case 'rectangle': {
+      const cx = obj.x + obj.w / 2;
+      const cy = obj.y + obj.h / 2;
+      const localPt = obj.rotation ? rotatePoint(worldPt, { x: cx, y: cy }, -obj.rotation) : worldPt;
+      if (
+        obj.fillColor &&
+        localPt.x >= obj.x &&
+        localPt.x <= obj.x + obj.w &&
+        localPt.y >= obj.y &&
+        localPt.y <= obj.y + obj.h
+      ) {
+        return true;
+      }
+      const corners = [
+        { x: obj.x, y: obj.y },
+        { x: obj.x + obj.w, y: obj.y },
+        { x: obj.x + obj.w, y: obj.y + obj.h },
+        { x: obj.x, y: obj.y + obj.h },
+      ];
+      for (let i = 0; i < 4; i++) {
+        if (distToSegment(localPt, corners[i], corners[(i + 1) % 4]).distance <= tolerance) {
+          return true;
+        }
+      }
+      return false;
+    }
+    case 'angle': {
+      const dToCenter = dist(worldPt, { x: obj.cx, y: obj.cy });
+      const ang = Math.atan2(worldPt.y - obj.cy, worldPt.x - obj.cx);
+      if (Math.abs(dToCenter - obj.r) <= tolerance && isAngleInArc(ang, obj.startAngle, obj.endAngle)) {
+        return true;
+      }
+      const p1 = { x: obj.cx + Math.cos(obj.startAngle) * obj.r * 1.3, y: obj.cy + Math.sin(obj.startAngle) * obj.r * 1.3 };
+      const p2 = { x: obj.cx + Math.cos(obj.endAngle) * obj.r * 1.3, y: obj.cy + Math.sin(obj.endAngle) * obj.r * 1.3 };
+      return (
+        distToSegment(worldPt, { x: obj.cx, y: obj.cy }, p1).distance <= tolerance ||
+        distToSegment(worldPt, { x: obj.cx, y: obj.cy }, p2).distance <= tolerance
+      );
     }
     case 'freehand': {
       for (let i = 0; i < obj.points.length - 1; i++) {
@@ -328,9 +659,10 @@ export function hitTestObject(worldPt: Vec2, obj: BoardObject, tolerance: number
           return true;
         }
       }
-      return obj.points.length === 1 && dist(worldPt, obj.points[0]) <= tolerance;
+      return obj.points.length === 1 && dist(worldPt, obj.points[0]) <= tolerance + obj.width / 2;
     }
     case 'polygon': {
+      if (obj.fillColor && pointInPolygon(worldPt, obj.points)) return true;
       for (let i = 0; i < obj.points.length; i++) {
         const a = obj.points[i];
         const b = obj.points[(i + 1) % obj.points.length];
@@ -349,13 +681,12 @@ export function hitTestObject(worldPt: Vec2, obj: BoardObject, tolerance: number
       return distToSegment(worldPt, a, b).distance <= tolerance + 8;
     }
     case 'text': {
-      const approxW = Math.max(40, obj.text.length * obj.fontSize * 0.6);
-      const approxH = obj.fontSize * 1.6;
+      const b = getObjectBounds(obj);
       return (
-        worldPt.x >= obj.x - 8 &&
-        worldPt.x <= obj.x + approxW + 8 &&
-        worldPt.y >= obj.y - approxH &&
-        worldPt.y <= obj.y + 8
+        worldPt.x >= b.x - tolerance &&
+        worldPt.x <= b.x + b.w + tolerance &&
+        worldPt.y >= b.y - tolerance &&
+        worldPt.y <= b.y + b.h + tolerance
       );
     }
     case 'image':
@@ -366,6 +697,250 @@ export function hitTestObject(worldPt: Vec2, obj: BoardObject, tolerance: number
         worldPt.y <= obj.y + obj.imgHeight
       );
   }
+}
+
+export function marqueeIntersects(
+  rect: { x: number; y: number; w: number; h: number },
+  obj: BoardObject,
+  encloseOnly = false
+): boolean {
+  if (obj.visible === false) return false;
+  const b = getObjectBounds(obj);
+  if (encloseOnly) {
+    return (
+      b.x >= rect.x &&
+      b.y >= rect.y &&
+      b.x + b.w <= rect.x + rect.w &&
+      b.y + b.h <= rect.y + rect.h
+    );
+  }
+  return !(
+    b.x + b.w < rect.x ||
+    b.x > rect.x + rect.w ||
+    b.y + b.h < rect.y ||
+    b.y > rect.y + rect.h
+  );
+}
+
+export function translateObject(obj: BoardObject, dx: number, dy: number): BoardObject {
+  switch (obj.type) {
+    case 'point':
+    case 'text':
+    case 'image':
+      return { ...obj, x: obj.x + dx, y: obj.y + dy };
+    case 'rectangle':
+      return { ...obj, x: obj.x + dx, y: obj.y + dy };
+    case 'circle':
+    case 'ellipse':
+    case 'angle':
+      return { ...obj, cx: obj.cx + dx, cy: obj.cy + dy };
+    case 'segment':
+    case 'dimension':
+      return { ...obj, x1: obj.x1 + dx, y1: obj.y1 + dy, x2: obj.x2 + dx, y2: obj.y2 + dy };
+    case 'polygon':
+      return { ...obj, points: obj.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
+    case 'freehand':
+      return { ...obj, points: obj.points.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy })) };
+  }
+}
+
+export function scaleObjectInBounds(
+  obj: BoardObject,
+  oldB: BBox,
+  newB: BBox
+): BoardObject {
+  const sx = oldB.w > 1e-4 ? newB.w / oldB.w : 1;
+  const sy = oldB.h > 1e-4 ? newB.h / oldB.h : 1;
+  const mapX = (x: number) => newB.x + (x - oldB.x) * sx;
+  const mapY = (y: number) => newB.y + (y - oldB.y) * sy;
+
+  switch (obj.type) {
+    case 'point':
+      return { ...obj, x: mapX(obj.x), y: mapY(obj.y) };
+    case 'rectangle':
+      return {
+        ...obj,
+        x: mapX(obj.x),
+        y: mapY(obj.y),
+        w: Math.max(4, obj.w * sx),
+        h: Math.max(4, obj.h * sy),
+      };
+    case 'circle':
+      return {
+        ...obj,
+        cx: mapX(obj.cx),
+        cy: mapY(obj.cy),
+        r: Math.max(4, obj.r * ((sx + sy) / 2)),
+      };
+    case 'ellipse':
+      return {
+        ...obj,
+        cx: mapX(obj.cx),
+        cy: mapY(obj.cy),
+        rx: Math.max(4, obj.rx * sx),
+        ry: Math.max(4, obj.ry * sy),
+      };
+    case 'angle':
+      return {
+        ...obj,
+        cx: mapX(obj.cx),
+        cy: mapY(obj.cy),
+        r: Math.max(10, obj.r * ((sx + sy) / 2)),
+      };
+    case 'segment':
+    case 'dimension':
+      return {
+        ...obj,
+        x1: mapX(obj.x1),
+        y1: mapY(obj.y1),
+        x2: mapX(obj.x2),
+        y2: mapY(obj.y2),
+      };
+    case 'polygon':
+      return {
+        ...obj,
+        points: obj.points.map((p) => ({ x: mapX(p.x), y: mapY(p.y) })),
+      };
+    case 'freehand':
+      return {
+        ...obj,
+        points: obj.points.map((p) => ({ ...p, x: mapX(p.x), y: mapY(p.y) })),
+      };
+    case 'text':
+      return {
+        ...obj,
+        x: mapX(obj.x),
+        y: newB.y + newB.h / 2,
+        fontSize: Math.max(10, Math.round(obj.fontSize * Math.max(0.5, sy))),
+      };
+    case 'image':
+      return {
+        ...obj,
+        x: mapX(obj.x),
+        y: mapY(obj.y),
+        imgWidth: Math.max(16, obj.imgWidth * sx),
+        imgHeight: Math.max(16, obj.imgHeight * sy),
+      };
+  }
+}
+
+export function rotateObjectAround(obj: BoardObject, center: Vec2, dAngle: number): BoardObject {
+  switch (obj.type) {
+    case 'rectangle':
+    case 'ellipse':
+      return { ...obj, rotation: (obj.rotation ?? 0) + dAngle };
+    case 'segment': {
+      const p1 = rotatePoint({ x: obj.x1, y: obj.y1 }, center, dAngle);
+      const p2 = rotatePoint({ x: obj.x2, y: obj.y2 }, center, dAngle);
+      return { ...obj, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
+    }
+    case 'polygon':
+      return { ...obj, points: obj.points.map((p) => rotatePoint(p, center, dAngle)) };
+    case 'freehand':
+      return {
+        ...obj,
+        points: obj.points.map((p) => {
+          const rp = rotatePoint(p, center, dAngle);
+          return { ...p, x: rp.x, y: rp.y };
+        }),
+      };
+    case 'angle':
+      return { ...obj, startAngle: obj.startAngle + dAngle, endAngle: obj.endAngle + dAngle };
+    default:
+      return obj;
+  }
+}
+
+export function getEditableVertices(obj: BoardObject): Vec2[] {
+  if (obj.type === 'segment') {
+    return [
+      { x: obj.x1, y: obj.y1 },
+      { x: obj.x2, y: obj.y2 },
+    ];
+  }
+  if (obj.type === 'polygon') {
+    return obj.points;
+  }
+  if (obj.type === 'angle') {
+    return [
+      { x: obj.cx + Math.cos(obj.startAngle) * obj.r, y: obj.cy + Math.sin(obj.startAngle) * obj.r },
+      { x: obj.cx + Math.cos(obj.endAngle) * obj.r, y: obj.cy + Math.sin(obj.endAngle) * obj.r },
+    ];
+  }
+  return [];
+}
+
+export function updateEditableVertex(obj: BoardObject, index: number, pt: Vec2): BoardObject {
+  if (obj.type === 'segment') {
+    if (index === 0) return { ...obj, x1: pt.x, y1: pt.y };
+    return { ...obj, x2: pt.x, y2: pt.y };
+  }
+  if (obj.type === 'polygon') {
+    const next = obj.points.map((p, i) => (i === index ? pt : p));
+    return { ...obj, points: next };
+  }
+  if (obj.type === 'angle') {
+    const ang = Math.atan2(pt.y - obj.cy, pt.x - obj.cx);
+    if (index === 0) return { ...obj, startAngle: ang };
+    return { ...obj, endAngle: ang };
+  }
+  return obj;
+}
+
+export interface AlignmentGuide {
+  axis: 'x' | 'y';
+  pos: number;
+}
+
+export function computeAlignmentGuides(
+  movingBounds: BBox,
+  otherObjects: BoardObject[],
+  threshold: number
+): { dx: number; dy: number; guides: AlignmentGuide[] } {
+  let bestDx = 0;
+  let bestDy = 0;
+  let minDx = threshold;
+  let minDy = threshold;
+  const guides: AlignmentGuide[] = [];
+
+  const mXs = [movingBounds.x, movingBounds.cx, movingBounds.x + movingBounds.w];
+  const mYs = [movingBounds.y, movingBounds.cy, movingBounds.y + movingBounds.h];
+
+  let snapXVal: number | null = null;
+  let snapYVal: number | null = null;
+
+  for (const obj of otherObjects) {
+    if (obj.visible === false) continue;
+    const b = getObjectBounds(obj);
+    const oXs = [b.x, b.cx, b.x + b.w];
+    const oYs = [b.y, b.cy, b.y + b.h];
+
+    for (const mx of mXs) {
+      for (const ox of oXs) {
+        const d = Math.abs(ox - mx);
+        if (d < minDx) {
+          minDx = d;
+          bestDx = ox - mx;
+          snapXVal = ox;
+        }
+      }
+    }
+    for (const my of mYs) {
+      for (const oy of oYs) {
+        const d = Math.abs(oy - my);
+        if (d < minDy) {
+          minDy = d;
+          bestDy = oy - my;
+          snapYVal = oy;
+        }
+      }
+    }
+  }
+
+  if (snapXVal !== null) guides.push({ axis: 'x', pos: snapXVal });
+  if (snapYVal !== null) guides.push({ axis: 'y', pos: snapYVal });
+
+  return { dx: bestDx, dy: bestDy, guides };
 }
 
 /** Smooths freehand points using simple moving average while preserving endpoints & pressure. */

@@ -13,6 +13,8 @@ import {
   FolderOpen,
   Grid,
   Hand,
+  HelpCircle,
+  Hexagon,
   Image as ImageIcon,
   Layers,
   Magnet,
@@ -41,35 +43,66 @@ import {
   Trash2,
   Sigma,
   Info,
+  CornerUpRight,
 } from 'lucide-react';
 import { APPLET_REGISTRY } from './applets/registry';
 import { AppletContainer } from './applets/AppletContainer';
 import { AppletBridge, AppletDisplayMode } from './applets/types';
 import { exportBoardToJson, exportPageToPng, exportPageToSvg } from './board/exportUtils';
 import {
+  AlignmentGuide,
+  computeAlignmentGuides,
+  createRegularPolygonPoints,
   dist,
+  getEditableVertices,
+  getSelectionBounds,
   hitTestObject,
+  marqueeIntersects,
+  normalizeRect,
+  rotateObjectAround,
+  scaleObjectInBounds,
   screenToWorld,
   smoothFreehandPoints,
+  snapAnglePoint,
   snapPoint,
+  translateObject,
+  updateEditableVertex,
+  worldToScreen,
+  zoomAtScreenPoint,
 } from './board/geometry';
-import { renderBackground, renderBoardObjects, renderSnapIndicator } from './board/renderer';
+import { isEditableElement, resolveKeyAction } from './board/keyboard';
 import {
+  getBBoxHandles,
+  HandleKind,
+  renderBackground,
+  renderBoardObjects,
+  renderSelectionOverlay,
+  renderSnapIndicator,
+} from './board/renderer';
+import {
+  BBox,
   BackgroundType,
   BoardObject,
   BoardPage,
   Camera,
+  FreehandObj,
   InstrumentsState,
+  PolygonMode,
   PX_PER_CM,
   SnapResult,
   StrokePoint,
+  TextObj,
   ToolType,
   Vec2,
 } from './board/types';
 import { formatSrNumber, ScriptType, translations } from './i18n';
+import { defaultMathRecognizer } from './services/mathRecognizer';
+import { ContextMenu } from './tools/ContextMenu';
+import { FloatingContextBar } from './tools/FloatingContextBar';
+import { InlineEditorState, InlineTextEditor } from './tools/InlineTextEditor';
 import { InstrumentsOverlay } from './tools/InstrumentsOverlay';
 import { KatexOverlay } from './tools/KatexOverlay';
-import { TextModal } from './tools/TextModal';
+import { ShortcutsModal } from './tools/ShortcutsModal';
 
 const STORAGE_KEY = 'interaktivna-matematicka-tabla-v1';
 
@@ -94,6 +127,37 @@ const DEFAULT_INSTRUMENTS: InstrumentsState = {
   protractor: { visible: false, cx: 0, cy: 100, angle: 0, radiusPx: 130 },
 };
 
+type SelectDragState =
+  | {
+      kind: 'move';
+      startWorld: Vec2;
+      initialObjects: BoardObject[];
+      initialBounds: BBox;
+    }
+  | {
+      kind: 'resize';
+      handle: HandleKind;
+      initialBounds: BBox;
+      initialObjects: BoardObject[];
+    }
+  | {
+      kind: 'rotate';
+      center: Vec2;
+      startAngle: number;
+      initialObjects: BoardObject[];
+    }
+  | {
+      kind: 'vertex';
+      objectId: string;
+      vertexIndex: number;
+      initialObject: BoardObject;
+    }
+  | {
+      kind: 'marquee';
+      startWorld: Vec2;
+      currentWorld: Vec2;
+    };
+
 export function App() {
   const [script, setScript] = useState<ScriptType>('cyrl');
   const t = translations[script];
@@ -117,7 +181,7 @@ export function App() {
     [pages, activePageId]
   );
 
-  // Undo / Redo stacks per session
+  // Undo / Redo stacks
   const [undoStack, setUndoStack] = useState<BoardObject[][]>([]);
   const [redoStack, setRedoStack] = useState<BoardObject[][]>([]);
 
@@ -127,9 +191,12 @@ export function App() {
   const [lineWidth, setLineWidth] = useState<number>(3);
   const [eraserSize, setEraserSize] = useState<number>(18);
   const [dashed, setDashed] = useState<boolean>(false);
+  const [fillShape, setFillShape] = useState<boolean>(false);
   const [showMeasure, setShowMeasure] = useState<boolean>(true);
   const [tickMarks, setTickMarks] = useState<0 | 1 | 2 | 3>(0);
   const [smoothing, setSmoothing] = useState<boolean>(true);
+  const [polygonMode, setPolygonMode] = useState<PolygonMode>('freehand');
+  const [polygonSides, setPolygonSides] = useState<number>(5);
 
   // Snapping & Ergonomics
   const [snapEnabled, setSnapEnabled] = useState<boolean>(true);
@@ -145,14 +212,22 @@ export function App() {
   // Instruments
   const [instruments, setInstruments] = useState<InstrumentsState>(DEFAULT_INSTRUMENTS);
 
-  // Selection & Drawing temp state
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Selection, Eraser preview, Inline Editor & Context Menu
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [erasingIds, setErasingIds] = useState<Set<string>>(new Set());
   const [hoverWorld, setHoverWorld] = useState<Vec2>({ x: 0, y: 0 });
+  const [hasPointerHovered, setHasPointerHovered] = useState<boolean>(false);
   const [currentSnap, setCurrentSnap] = useState<SnapResult>({ point: { x: 0, y: 0 }, kind: 'none' });
   const [draftObject, setDraftObject] = useState<BoardObject | null>(null);
   const [polygonPts, setPolygonPts] = useState<Vec2[]>([]);
-  const [textModal, setTextModal] = useState<{ x: number; y: number; isKatex: boolean } | null>(null);
+  const [inlineEditor, setInlineEditor] = useState<InlineEditorState | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+  const [showShortcuts, setShowShortcuts] = useState<boolean>(false);
   const [showAbout, setShowAbout] = useState<boolean>(false);
+  const [convertingBounds, setConvertingBounds] = useState<BBox | null>(null);
+  const [alignmentGuides, setAlignmentGuides] = useState<AlignmentGuide[]>([]);
+  const [marqueeRect, setMarqueeRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const [isSpaceHeld, setIsSpaceHeld] = useState<boolean>(false);
 
   // Construction steps
   const [recordSteps, setRecordSteps] = useState<boolean>(true);
@@ -171,6 +246,9 @@ export function App() {
   const isSpaceDownRef = useRef<boolean>(false);
   const freehandPointsRef = useRef<StrokePoint[]>([]);
   const isDrawingRef = useRef<boolean>(false);
+  const drawOriginRef = useRef<Vec2>({ x: 0, y: 0 });
+  const selectDragRef = useRef<SelectDragState | null>(null);
+  const erasingIdsRef = useRef<Set<string>>(new Set());
   const pointCounterRef = useRef<number>(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -197,35 +275,6 @@ export function App() {
     return () => obs.disconnect();
   }, []);
 
-  // Keyboard shortcuts (Space for pan, Delete for selected, Ctrl+Z/Y)
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (textModal) return;
-      if (e.code === 'Space' && !e.repeat) {
-        isSpaceDownRef.current = true;
-      } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedId && document.activeElement?.tagName !== 'INPUT') {
-          handleDeleteSelected();
-        }
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        handleUndo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
-        e.preventDefault();
-        handleRedo();
-      }
-    };
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'Space') isSpaceDownRef.current = false;
-    };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-    };
-  });
-
   // Playback timer
   useEffect(() => {
     if (!isPlaying || playbackIndex === null) return;
@@ -248,7 +297,7 @@ export function App() {
 
   const commitObjects = useCallback(
     (newObjects: BoardObject[], stepLabel?: string) => {
-      setUndoStack((prev) => [...prev.slice(-39), currentPage.objects]);
+      setUndoStack((prev) => [...prev.slice(-49), currentPage.objects]);
       setRedoStack([]);
       updateCurrentPage((page) => {
         const nextSteps = [...page.steps];
@@ -267,29 +316,316 @@ export function App() {
     [currentPage.objects, recordSteps, updateCurrentPage]
   );
 
-  const handleUndo = () => {
+  const handleUndo = useCallback(() => {
     if (undoStack.length === 0) return;
     const prev = undoStack[undoStack.length - 1];
     setRedoStack((r) => [...r, currentPage.objects]);
     setUndoStack((u) => u.slice(0, -1));
     updateCurrentPage((p) => ({ ...p, objects: prev }));
-    setSelectedId(null);
-  };
+    setSelectedIds([]);
+  }, [undoStack, currentPage.objects, updateCurrentPage]);
 
-  const handleRedo = () => {
+  const handleRedo = useCallback(() => {
     if (redoStack.length === 0) return;
     const next = redoStack[redoStack.length - 1];
     setUndoStack((u) => [...u, currentPage.objects]);
     setRedoStack((r) => r.slice(0, -1));
     updateCurrentPage((p) => ({ ...p, objects: next }));
-    setSelectedId(null);
-  };
+    setSelectedIds([]);
+  }, [redoStack, currentPage.objects, updateCurrentPage]);
 
-  const handleDeleteSelected = () => {
-    if (!selectedId) return;
-    commitObjects(currentPage.objects.filter((o) => o.id !== selectedId));
-    setSelectedId(null);
-  };
+  const selectedObjects = useMemo(
+    () => currentPage.objects.filter((o) => selectedIds.includes(o.id)),
+    [currentPage.objects, selectedIds]
+  );
+
+  const handleDeleteSelected = useCallback(() => {
+    if (selectedIds.length === 0) return;
+    const set = new Set(selectedIds);
+    commitObjects(currentPage.objects.filter((o) => !set.has(o.id)));
+    setSelectedIds([]);
+  }, [selectedIds, currentPage.objects, commitObjects]);
+
+  const handleDuplicateSelected = useCallback(() => {
+    if (selectedObjects.length === 0) return;
+    const now = Date.now();
+    const clones = selectedObjects.map((o, idx) => ({
+      ...translateObject(o, 24, 24),
+      id: `${o.type}-${now}-${idx}`,
+    }));
+    commitObjects([...currentPage.objects, ...clones], t.duplicate);
+    setSelectedIds(clones.map((c) => c.id));
+  }, [selectedObjects, currentPage.objects, commitObjects, t.duplicate]);
+
+  const handleCommitInlineEditor = useCallback(
+    (val: string) => {
+      if (!inlineEditor) return;
+      const trimmed = val.trim();
+      if (inlineEditor.id) {
+        if (!trimmed) {
+          commitObjects(currentPage.objects.filter((o) => o.id !== inlineEditor.id));
+        } else {
+          commitObjects(
+            currentPage.objects.map((o) =>
+              o.id === inlineEditor.id && o.type === 'text' ? { ...o, text: trimmed } : o
+            )
+          );
+        }
+      } else if (trimmed) {
+        const obj: TextObj = {
+          id: `txt-${Date.now()}`,
+          type: 'text',
+          x: inlineEditor.x,
+          y: inlineEditor.y,
+          text: trimmed,
+          fontSize: inlineEditor.fontSize,
+          isKatex: inlineEditor.isKatex,
+          color: inlineEditor.color,
+          width: 1,
+        };
+        commitObjects([...currentPage.objects, obj], inlineEditor.isKatex ? t.katex : t.text);
+        setSelectedIds([obj.id]);
+      }
+      setInlineEditor(null);
+    },
+    [inlineEditor, currentPage.objects, commitObjects, t.katex, t.text]
+  );
+
+  // Switch tool lifecycle: commits any active inline editor & resets transient handles
+  const switchTool = useCallback(
+    (nextTool: ToolType) => {
+      if (inlineEditor) {
+        // Cancel empty editor on tool switch
+        setInlineEditor(null);
+      }
+      setPolygonPts([]);
+      setDraftObject(null);
+      setMarqueeRect(null);
+      setAlignmentGuides([]);
+      setContextMenu(null);
+      setTool(nextTool);
+    },
+    [inlineEditor]
+  );
+
+  // Ink-to-Math (Sigma) conversion flow
+  const handleConvertToFormula = useCallback(async () => {
+    const inkStrokes = selectedObjects.filter((o): o is FreehandObj => o.type === 'freehand');
+    if (inkStrokes.length === 0) {
+      // Open inline formula editor at hover or viewport center
+      const anchor = hasPointerHovered
+        ? hoverWorld
+        : screenToWorld({ x: canvasSize.width / 2, y: canvasSize.height / 2 }, currentPage.camera);
+      setInlineEditor({
+        x: anchor.x,
+        y: anchor.y,
+        isKatex: true,
+        initialValue: '',
+        color,
+        fontSize: 22,
+      });
+      return;
+    }
+
+    const bounds = getSelectionBounds(inkStrokes);
+    if (!bounds) return;
+    setConvertingBounds(bounds);
+
+    try {
+      const result = await defaultMathRecognizer.recognize(inkStrokes);
+      const strokeIds = new Set(inkStrokes.map((s) => s.id));
+      const newFormula: TextObj = {
+        id: `katex-${Date.now()}`,
+        type: 'text',
+        x: bounds.x,
+        y: bounds.cy,
+        text: result.latex,
+        fontSize: Math.max(18, Math.min(44, Math.round(bounds.h * 0.55))),
+        isKatex: true,
+        color: inkStrokes[0].color,
+        width: 1,
+        sourceStrokeIds: inkStrokes.map((s) => s.id),
+      };
+      const remaining = currentPage.objects.filter((o) => !strokeIds.has(o.id));
+      commitObjects([...remaining, newFormula], t.katex);
+      setSelectedIds([newFormula.id]);
+    } finally {
+      setConvertingBounds(null);
+    }
+  }, [
+    selectedObjects,
+    hasPointerHovered,
+    hoverWorld,
+    canvasSize,
+    currentPage.camera,
+    currentPage.objects,
+    color,
+    commitObjects,
+    t.katex,
+  ]);
+
+  const closePolygon = useCallback(() => {
+    if (polygonPts.length >= 3) {
+      const poly: BoardObject = {
+        id: `poly-${Date.now()}`,
+        type: 'polygon',
+        points: polygonPts,
+        color,
+        width: lineWidth,
+        dashed,
+        fillColor: fillShape ? `${color}22` : undefined,
+      };
+      commitObjects([...currentPage.objects, poly], t.polygon);
+    }
+    setPolygonPts([]);
+  }, [polygonPts, color, lineWidth, dashed, fillShape, currentPage.objects, commitObjects, t.polygon]);
+
+  // Keyboard shortcuts & Pointer-first typing
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && !e.repeat && !inlineEditor && !isEditableElement(document.activeElement)) {
+        isSpaceDownRef.current = true;
+        setIsSpaceHeld(true);
+        return;
+      }
+
+      const action = resolveKeyAction(e, {
+        isEditingText: Boolean(inlineEditor),
+        isModalOpen: showAbout,
+        hasSelection: selectedIds.length > 0,
+        isDrawingPolygon: polygonPts.length > 0,
+        activeElementEditable: isEditableElement(document.activeElement),
+      });
+
+      if (action.type === 'none') return;
+
+      if (action.type === 'spawn-text' && action.char) {
+        e.preventDefault();
+        const anchor = hasPointerHovered
+          ? hoverWorld
+          : screenToWorld({ x: canvasSize.width / 2, y: canvasSize.height / 2 }, currentPage.camera);
+        setInlineEditor({
+          x: anchor.x,
+          y: anchor.y,
+          isKatex: false,
+          initialValue: action.char,
+          color,
+          fontSize: 18,
+        });
+        return;
+      }
+
+      e.preventDefault();
+      switch (action.type) {
+        case 'tool':
+          if (action.tool) switchTool(action.tool);
+          break;
+        case 'toggle-ruler':
+          setInstruments((prev) => ({
+            ...prev,
+            ruler: { ...prev.ruler, visible: !prev.ruler.visible },
+          }));
+          break;
+        case 'undo':
+          handleUndo();
+          break;
+        case 'redo':
+          handleRedo();
+          break;
+        case 'select-all':
+          setSelectedIds(currentPage.objects.map((o) => o.id));
+          switchTool('select');
+          break;
+        case 'duplicate':
+          handleDuplicateSelected();
+          break;
+        case 'delete':
+          handleDeleteSelected();
+          break;
+        case 'group': {
+          if (selectedIds.length >= 2) {
+            const gid = `grp-${Date.now()}`;
+            const set = new Set(selectedIds);
+            commitObjects(
+              currentPage.objects.map((o) => (set.has(o.id) ? { ...o, groupId: gid } : o))
+            );
+          }
+          break;
+        }
+        case 'ungroup': {
+          if (selectedIds.length > 0) {
+            const set = new Set(selectedIds);
+            commitObjects(
+              currentPage.objects.map((o) => (set.has(o.id) ? { ...o, groupId: undefined } : o))
+            );
+          }
+          break;
+        }
+        case 'nudge': {
+          const dx = action.dx ?? 0;
+          const dy = action.dy ?? 0;
+          const set = new Set(selectedIds);
+          commitObjects(
+            currentPage.objects.map((o) => (set.has(o.id) ? translateObject(o, dx, dy) : o))
+          );
+          break;
+        }
+        case 'color': {
+          const idx = action.colorIndex ?? 0;
+          if (COLORS[idx]) setColor(COLORS[idx]);
+          break;
+        }
+        case 'width':
+          setLineWidth((w) => Math.max(1, Math.min(12, w + (action.widthDelta ?? 0))));
+          break;
+        case 'math-convert-or-open':
+          void handleConvertToFormula();
+          break;
+        case 'toggle-shortcuts':
+          setShowShortcuts((s) => !s);
+          break;
+        case 'close-polygon':
+          closePolygon();
+          break;
+        case 'cancel':
+          setPolygonPts([]);
+          break;
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        isSpaceDownRef.current = false;
+        setIsSpaceHeld(false);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [
+    inlineEditor,
+    showAbout,
+    selectedIds,
+    polygonPts.length,
+    hasPointerHovered,
+    hoverWorld,
+    canvasSize,
+    currentPage.camera,
+    currentPage.objects,
+    color,
+    switchTool,
+    handleUndo,
+    handleRedo,
+    handleDuplicateSelected,
+    handleDeleteSelected,
+    commitObjects,
+    handleConvertToFormula,
+    closePolygon,
+  ]);
 
   const visibleObjects = useMemo(() => {
     const base =
@@ -317,7 +653,26 @@ export function App() {
     ctx.save();
     ctx.scale(dpr, dpr);
     renderBackground(ctx, canvasSize.width, canvasSize.height, currentPage.camera, currentPage.background);
-    renderBoardObjects(ctx, visibleObjects, currentPage.camera, selectedId, drawCanvas);
+    renderBoardObjects(
+      ctx,
+      visibleObjects,
+      currentPage.camera,
+      selectedIds,
+      drawCanvas,
+      erasingIds
+    );
+
+    if (tool === 'select') {
+      renderSelectionOverlay(
+        ctx,
+        selectedObjects,
+        currentPage.camera,
+        marqueeRect,
+        alignmentGuides,
+        canvasSize.width,
+        canvasSize.height
+      );
+    }
 
     // Polygon in-progress preview
     if (polygonPts.length > 0) {
@@ -333,6 +688,14 @@ export function App() {
       }
       ctx.lineTo(currentSnap.point.x, currentSnap.point.y);
       ctx.stroke();
+
+      // Highlight first vertex when >= 3 points to show close target
+      if (polygonPts.length >= 3) {
+        ctx.fillStyle = '#2563eb';
+        ctx.beginPath();
+        ctx.arc(polygonPts[0].x, polygonPts[0].y, 6 / currentPage.camera.zoom, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
 
@@ -343,7 +706,12 @@ export function App() {
     currentPage.camera,
     currentPage.background,
     visibleObjects,
-    selectedId,
+    selectedIds,
+    selectedObjects,
+    erasingIds,
+    tool,
+    marqueeRect,
+    alignmentGuides,
     polygonPts,
     color,
     lineWidth,
@@ -363,16 +731,23 @@ export function App() {
     };
   };
 
-  const eraseAt = (worldPt: Vec2) => {
+  const markEraseAt = (worldPt: Vec2) => {
     const tol = eraserSize / currentPage.camera.zoom;
-    const remaining = currentPage.objects.filter((o) => !hitTestObject(worldPt, o, tol));
-    if (remaining.length !== currentPage.objects.length) {
-      commitObjects(remaining);
+    let changed = false;
+    for (const o of currentPage.objects) {
+      if (!erasingIdsRef.current.has(o.id) && hitTestObject(worldPt, o, tol)) {
+        erasingIdsRef.current.add(o.id);
+        changed = true;
+      }
+    }
+    if (changed) {
+      setErasingIds(new Set(erasingIdsRef.current));
     }
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    // Xenx-Tech / Stylus detection & Palm Rejection
+    setContextMenu(null);
+
     if (e.pointerType === 'pen') {
       if (!xenxDetected) setXenxDetected(true);
     } else if (palmRejection && e.pointerType === 'touch') {
@@ -381,7 +756,12 @@ export function App() {
 
     const sp = getScreenPoint(e);
 
-    // Middle mouse, Space+drag, or Pan tool, or Pen barrel button (buttons === 2)
+    // Commit active inline editor if clicking outside it
+    if (inlineEditor) {
+      handleCommitInlineEditor(inlineEditor.initialValue);
+    }
+
+    // Panning: Middle mouse, Space+drag, Pan tool, or Pen barrel button
     if (
       e.button === 1 ||
       isSpaceDownRef.current ||
@@ -393,13 +773,18 @@ export function App() {
       return;
     }
 
-    const rawWorld = screenToWorld(sp, currentPage.camera);
+    if (e.button === 2) return; // Right click handled by onContextMenu
 
-    // Stylus eraser end (buttons === 32 or button === 5)
+    const rawWorld = screenToWorld(sp, currentPage.camera);
+    setHoverWorld(rawWorld);
+    setHasPointerHovered(true);
+
+    // Eraser
     if ((e.pointerType === 'pen' && (e.buttons & 32 || e.button === 5)) || tool === 'eraser') {
       isDrawingRef.current = true;
+      erasingIdsRef.current = new Set();
       e.currentTarget.setPointerCapture(e.pointerId);
-      eraseAt(rawWorld);
+      markEraseAt(rawWorld);
       return;
     }
 
@@ -412,10 +797,95 @@ export function App() {
     });
     const pt = snap.point;
 
+    // SELECT TOOL
     if (tool === 'select') {
+      const handleTol = 10 / currentPage.camera.zoom;
+
+      // 1. Check editable vertex handles for single selected object
+      if (selectedObjects.length === 1) {
+        const verts = getEditableVertices(selectedObjects[0]);
+        for (let i = 0; i < verts.length; i++) {
+          if (dist(rawWorld, verts[i]) <= handleTol) {
+            selectDragRef.current = {
+              kind: 'vertex',
+              objectId: selectedObjects[0].id,
+              vertexIndex: i,
+              initialObject: selectedObjects[0],
+            };
+            e.currentTarget.setPointerCapture(e.pointerId);
+            return;
+          }
+        }
+      }
+
+      // 2. Check bbox resize & rotate handles
+      const selBounds = getSelectionBounds(selectedObjects);
+      if (selBounds) {
+        const handles = getBBoxHandles(selBounds, currentPage.camera.zoom);
+        for (const h of handles) {
+          if (dist(rawWorld, h.pt) <= handleTol) {
+            if (h.kind === 'rotate') {
+              selectDragRef.current = {
+                kind: 'rotate',
+                center: { x: selBounds.cx, y: selBounds.cy },
+                startAngle: Math.atan2(rawWorld.y - selBounds.cy, rawWorld.x - selBounds.cx),
+                initialObjects: selectedObjects,
+              };
+            } else {
+              selectDragRef.current = {
+                kind: 'resize',
+                handle: h.kind,
+                initialBounds: selBounds,
+                initialObjects: selectedObjects,
+              };
+            }
+            e.currentTarget.setPointerCapture(e.pointerId);
+            return;
+          }
+        }
+      }
+
+      // 3. Hit-test objects
       const tol = 10 / currentPage.camera.zoom;
       const found = [...currentPage.objects].reverse().find((o) => hitTestObject(rawWorld, o, tol));
-      setSelectedId(found ? found.id : null);
+      if (found) {
+        const groupIds = found.groupId
+          ? currentPage.objects.filter((o) => o.groupId === found.groupId).map((o) => o.id)
+          : [found.id];
+
+        let nextIds: string[];
+        if (e.shiftKey) {
+          const exists = selectedIds.includes(found.id);
+          nextIds = exists
+            ? selectedIds.filter((id) => !groupIds.includes(id))
+            : Array.from(new Set([...selectedIds, ...groupIds]));
+        } else if (selectedIds.includes(found.id)) {
+          nextIds = selectedIds;
+        } else {
+          nextIds = groupIds;
+        }
+        setSelectedIds(nextIds);
+
+        const movingObjs = currentPage.objects.filter((o) => nextIds.includes(o.id));
+        const initBounds = getSelectionBounds(movingObjs);
+        if (initBounds) {
+          selectDragRef.current = {
+            kind: 'move',
+            startWorld: rawWorld,
+            initialObjects: movingObjs,
+            initialBounds: initBounds,
+          };
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }
+      } else {
+        if (!e.shiftKey) setSelectedIds([]);
+        selectDragRef.current = {
+          kind: 'marquee',
+          startWorld: rawWorld,
+          currentWorld: rawWorld,
+        };
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }
       return;
     }
 
@@ -436,22 +906,20 @@ export function App() {
     }
 
     if (tool === 'text' || tool === 'katex') {
-      setTextModal({ x: pt.x, y: pt.y, isKatex: tool === 'katex' });
+      setInlineEditor({
+        x: pt.x,
+        y: pt.y,
+        isKatex: tool === 'katex',
+        initialValue: '',
+        color,
+        fontSize: tool === 'katex' ? 22 : 18,
+      });
       return;
     }
 
-    if (tool === 'polygon') {
+    if (tool === 'polygon' && polygonMode === 'freehand') {
       if (polygonPts.length >= 3 && dist(pt, polygonPts[0]) < 15 / currentPage.camera.zoom) {
-        const poly: BoardObject = {
-          id: `poly-${Date.now()}`,
-          type: 'polygon',
-          points: polygonPts,
-          color,
-          width: lineWidth,
-          dashed,
-        };
-        commitObjects([...currentPage.objects, poly], t.polygon);
-        setPolygonPts([]);
+        closePolygon();
       } else {
         setPolygonPts((prev) => [...prev, pt]);
       }
@@ -459,6 +927,7 @@ export function App() {
     }
 
     isDrawingRef.current = true;
+    drawOriginRef.current = pt;
     e.currentTarget.setPointerCapture(e.pointerId);
 
     if (tool === 'pen') {
@@ -498,7 +967,60 @@ export function App() {
         color,
         width: lineWidth,
         dashed,
+        fillColor: fillShape ? `${color}22` : undefined,
         showRadius: showMeasure,
+      });
+    } else if (tool === 'ellipse') {
+      setDraftObject({
+        id: 'draft',
+        type: 'ellipse',
+        cx: pt.x,
+        cy: pt.y,
+        rx: 1,
+        ry: 1,
+        color,
+        width: lineWidth,
+        dashed,
+        fillColor: fillShape ? `${color}22` : undefined,
+        showRadius: showMeasure,
+      });
+    } else if (tool === 'rectangle') {
+      setDraftObject({
+        id: 'draft',
+        type: 'rectangle',
+        x: pt.x,
+        y: pt.y,
+        w: 1,
+        h: 1,
+        color,
+        width: lineWidth,
+        dashed,
+        fillColor: fillShape ? `${color}22` : undefined,
+        showDimensions: showMeasure,
+      });
+    } else if (tool === 'angle') {
+      setDraftObject({
+        id: 'draft',
+        type: 'angle',
+        cx: pt.x,
+        cy: pt.y,
+        r: 44,
+        startAngle: 0,
+        endAngle: -Math.PI / 4,
+        color,
+        width: lineWidth,
+        dashed,
+        showDegrees: true,
+      });
+    } else if (tool === 'polygon' && polygonMode === 'regular') {
+      setDraftObject({
+        id: 'draft',
+        type: 'polygon',
+        points: createRegularPolygonPoints(pt.x, pt.y, 10, polygonSides),
+        color,
+        width: lineWidth,
+        dashed,
+        fillColor: fillShape ? `${color}22` : undefined,
       });
     } else if (tool === 'dimension') {
       setDraftObject({
@@ -534,6 +1056,113 @@ export function App() {
 
     const rawWorld = screenToWorld(sp, currentPage.camera);
     setHoverWorld(rawWorld);
+    setHasPointerHovered(true);
+
+    // Handle Select drags
+    if (tool === 'select' && selectDragRef.current) {
+      const drag = selectDragRef.current;
+      if (drag.kind === 'marquee') {
+        drag.currentWorld = rawWorld;
+        setMarqueeRect(normalizeRect(drag.startWorld.x, drag.startWorld.y, rawWorld.x, rawWorld.y));
+        return;
+      }
+
+      if (drag.kind === 'move') {
+        let dx = rawWorld.x - drag.startWorld.x;
+        let dy = rawWorld.y - drag.startWorld.y;
+        const movedBounds: BBox = {
+          ...drag.initialBounds,
+          x: drag.initialBounds.x + dx,
+          y: drag.initialBounds.y + dy,
+          cx: drag.initialBounds.cx + dx,
+          cy: drag.initialBounds.cy + dy,
+        };
+        const movingSet = new Set(drag.initialObjects.map((o) => o.id));
+        const others = currentPage.objects.filter((o) => !movingSet.has(o.id));
+        const snapRes = computeAlignmentGuides(movedBounds, others, 6 / currentPage.camera.zoom);
+        dx += snapRes.dx;
+        dy += snapRes.dy;
+        setAlignmentGuides(snapRes.guides);
+
+        const updatedMap = new Map(
+          drag.initialObjects.map((o) => [o.id, translateObject(o, dx, dy)])
+        );
+        updateCurrentPage((p) => ({
+          ...p,
+          objects: p.objects.map((o) => updatedMap.get(o.id) ?? o),
+        }));
+        return;
+      }
+
+      if (drag.kind === 'resize') {
+        const ob = drag.initialBounds;
+        let x1 = ob.x;
+        let y1 = ob.y;
+        let x2 = ob.x + ob.w;
+        let y2 = ob.y + ob.h;
+        if (drag.handle.includes('w')) x1 = rawWorld.x;
+        if (drag.handle.includes('e')) x2 = rawWorld.x;
+        if (drag.handle.includes('n')) y1 = rawWorld.y;
+        if (drag.handle.includes('s')) y2 = rawWorld.y;
+
+        if (e.shiftKey && ob.w > 0 && ob.h > 0) {
+          const ratio = ob.w / ob.h;
+          const nw = Math.abs(x2 - x1);
+          const nh = nw / ratio;
+          if (drag.handle.includes('n')) y1 = y2 - nh;
+          else y2 = y1 + nh;
+        }
+
+        const norm = normalizeRect(x1, y1, x2, y2);
+        const newB: BBox = {
+          ...norm,
+          w: Math.max(8, norm.w),
+          h: Math.max(8, norm.h),
+          cx: norm.x + Math.max(8, norm.w) / 2,
+          cy: norm.y + Math.max(8, norm.h) / 2,
+        };
+        const updatedMap = new Map(
+          drag.initialObjects.map((o) => [o.id, scaleObjectInBounds(o, ob, newB)])
+        );
+        updateCurrentPage((p) => ({
+          ...p,
+          objects: p.objects.map((o) => updatedMap.get(o.id) ?? o),
+        }));
+        return;
+      }
+
+      if (drag.kind === 'rotate') {
+        let dAng = Math.atan2(rawWorld.y - drag.center.y, rawWorld.x - drag.center.x) - drag.startAngle;
+        if (e.shiftKey) {
+          const step = (15 * Math.PI) / 180;
+          dAng = Math.round(dAng / step) * step;
+        }
+        const updatedMap = new Map(
+          drag.initialObjects.map((o) => [o.id, rotateObjectAround(o, drag.center, dAng)])
+        );
+        updateCurrentPage((p) => ({
+          ...p,
+          objects: p.objects.map((o) => updatedMap.get(o.id) ?? o),
+        }));
+        return;
+      }
+
+      if (drag.kind === 'vertex') {
+        const snapV = snapPoint(rawWorld, currentPage.objects, instruments, {
+          enabled: snapEnabled,
+          snapGrid,
+          snapNodes,
+          background: currentPage.background,
+          zoom: currentPage.camera.zoom,
+        });
+        const updated = updateEditableVertex(drag.initialObject, drag.vertexIndex, snapV.point);
+        updateCurrentPage((p) => ({
+          ...p,
+          objects: p.objects.map((o) => (o.id === drag.objectId ? updated : o)),
+        }));
+        return;
+      }
+    }
 
     const snap = snapPoint(rawWorld, currentPage.objects, instruments, {
       enabled: snapEnabled,
@@ -547,11 +1176,12 @@ export function App() {
     if (!isDrawingRef.current) return;
 
     if ((e.pointerType === 'pen' && (e.buttons & 32)) || tool === 'eraser') {
-      eraseAt(rawWorld);
+      markEraseAt(rawWorld);
       return;
     }
 
     const pt = snap.point;
+    const origin = drawOriginRef.current;
 
     if (tool === 'pen' && draftObject?.type === 'freehand') {
       const pressure = e.pointerType === 'pen' ? e.pressure || 0.5 : undefined;
@@ -561,9 +1191,9 @@ export function App() {
         points: freehandPointsRef.current,
       });
     } else if (draftObject?.type === 'segment') {
-      let x2 = pt.x;
-      let y2 = pt.y;
-      // Lock length if ruler is visible and lockedLengthCm is set
+      let targetPt = e.shiftKey ? snapAnglePoint({ x: draftObject.x1, y: draftObject.y1 }, pt, 15) : pt;
+      let x2 = targetPt.x;
+      let y2 = targetPt.y;
       if (instruments.ruler.visible && instruments.ruler.lockedLengthCm) {
         const targetPx = instruments.ruler.lockedLengthCm * PX_PER_CM;
         const ang = Math.atan2(y2 - draftObject.y1, x2 - draftObject.x1);
@@ -572,9 +1202,57 @@ export function App() {
       }
       setDraftObject({ ...draftObject, x2, y2 });
     } else if (draftObject?.type === 'circle') {
+      if (e.altKey) {
+        const norm = normalizeRect(origin.x, origin.y, pt.x, pt.y);
+        const r = Math.max(4, Math.min(norm.w, norm.h) / 2);
+        setDraftObject({
+          ...draftObject,
+          cx: norm.x + norm.w / 2,
+          cy: norm.y + norm.h / 2,
+          r,
+        });
+      } else {
+        setDraftObject({
+          ...draftObject,
+          r: Math.max(4, dist(origin, pt)),
+        });
+      }
+    } else if (draftObject?.type === 'ellipse') {
+      const dx = Math.abs(pt.x - origin.x);
+      const dy = e.shiftKey ? dx : Math.abs(pt.y - origin.y);
       setDraftObject({
         ...draftObject,
-        r: Math.max(4, dist({ x: draftObject.cx, y: draftObject.cy }, pt)),
+        rx: Math.max(4, dx),
+        ry: Math.max(4, dy),
+      });
+    } else if (draftObject?.type === 'rectangle') {
+      let x1 = origin.x;
+      let y1 = origin.y;
+      let x2 = pt.x;
+      let y2 = pt.y;
+      if (e.shiftKey) {
+        const side = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1));
+        x2 = x1 + Math.sign(x2 - x1 || 1) * side;
+        y2 = y1 + Math.sign(y2 - y1 || 1) * side;
+      }
+      if (e.altKey) {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        x1 = origin.x - dx;
+        y1 = origin.y - dy;
+      }
+      const norm = normalizeRect(x1, y1, x2, y2);
+      setDraftObject({ ...draftObject, ...norm });
+    } else if (draftObject?.type === 'angle') {
+      const r = Math.max(24, Math.min(90, dist(origin, pt) * 0.5));
+      const ang = Math.atan2(pt.y - origin.y, pt.x - origin.x);
+      setDraftObject({ ...draftObject, r, endAngle: ang });
+    } else if (draftObject?.type === 'polygon' && polygonMode === 'regular') {
+      const r = Math.max(8, dist(origin, pt));
+      const startAng = Math.atan2(pt.y - origin.y, pt.x - origin.x);
+      setDraftObject({
+        ...draftObject,
+        points: createRegularPolygonPoints(origin.x, origin.y, r, polygonSides, startAng),
       });
     } else if (draftObject?.type === 'dimension') {
       setDraftObject({ ...draftObject, x2: pt.x, y2: pt.y });
@@ -592,12 +1270,58 @@ export function App() {
       return;
     }
 
+    if (tool === 'select' && selectDragRef.current) {
+      const drag = selectDragRef.current;
+      selectDragRef.current = null;
+      setAlignmentGuides([]);
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+
+      if (drag.kind === 'marquee') {
+        const rect = normalizeRect(
+          drag.startWorld.x,
+          drag.startWorld.y,
+          drag.currentWorld.x,
+          drag.currentWorld.y
+        );
+        if (rect.w > 4 || rect.h > 4) {
+          const encloseOnly = drag.currentWorld.x < drag.startWorld.x;
+          const hits = currentPage.objects
+            .filter((o) => marqueeIntersects(rect, o, encloseOnly))
+            .map((o) => o.id);
+          setSelectedIds(e.shiftKey ? Array.from(new Set([...selectedIds, ...hits])) : hits);
+        }
+        setMarqueeRect(null);
+      } else {
+        // Commit transformed objects to Undo history cleanly
+        const prevMap = new Map(
+          (drag.kind === 'vertex' ? [drag.initialObject] : drag.initialObjects).map((o) => [o.id, o])
+        );
+        const beforeObjects = currentPage.objects.map((o) => prevMap.get(o.id) ?? o);
+        setUndoStack((u) => [...u.slice(-49), beforeObjects]);
+        setRedoStack([]);
+      }
+      return;
+    }
+
     if (!isDrawingRef.current) return;
     isDrawingRef.current = false;
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {
       // ignore
+    }
+
+    // Batch-delete erased objects in a single undo step
+    if (erasingIdsRef.current.size > 0) {
+      const toDelete = new Set(erasingIdsRef.current);
+      erasingIdsRef.current = new Set();
+      setErasingIds(new Set());
+      commitObjects(currentPage.objects.filter((o) => !toDelete.has(o.id)));
+      return;
     }
 
     if (draftObject) {
@@ -625,6 +1349,30 @@ export function App() {
             t.circle
           );
         }
+      } else if (draftObject.type === 'ellipse') {
+        if (draftObject.rx > 5 || draftObject.ry > 5) {
+          commitObjects(
+            [...currentPage.objects, { ...draftObject, id: `ell-${Date.now()}` }],
+            t.ellipse
+          );
+        }
+      } else if (draftObject.type === 'rectangle') {
+        if (draftObject.w > 4 && draftObject.h > 4) {
+          commitObjects(
+            [...currentPage.objects, { ...draftObject, id: `rect-${Date.now()}` }],
+            t.rectangle
+          );
+        }
+      } else if (draftObject.type === 'angle') {
+        commitObjects(
+          [...currentPage.objects, { ...draftObject, id: `ang-${Date.now()}` }],
+          t.angleTool
+        );
+      } else if (draftObject.type === 'polygon') {
+        commitObjects(
+          [...currentPage.objects, { ...draftObject, id: `poly-${Date.now()}` }],
+          t.polygon
+        );
       } else if (draftObject.type === 'dimension') {
         if (dist({ x: draftObject.x1, y: draftObject.y1 }, { x: draftObject.x2, y: draftObject.y2 }) > 10) {
           commitObjects(
@@ -638,31 +1386,47 @@ export function App() {
     }
   };
 
+  const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (tool === 'polygon' && polygonMode === 'freehand' && polygonPts.length >= 3) {
+      closePolygon();
+      return;
+    }
+
+    const rect = canvasRef.current?.getBoundingClientRect();
+    const sp = { x: e.clientX - (rect?.left ?? 0), y: e.clientY - (rect?.top ?? 0) };
+    const worldPt = screenToWorld(sp, currentPage.camera);
+    const tol = 12 / currentPage.camera.zoom;
+    const hit = [...currentPage.objects]
+      .reverse()
+      .find((o): o is TextObj => o.type === 'text' && hitTestObject(worldPt, o, tol));
+
+    if (hit) {
+      setInlineEditor({
+        id: hit.id,
+        x: hit.x,
+        y: hit.y,
+        isKatex: Boolean(hit.isKatex),
+        initialValue: hit.text,
+        color: hit.color,
+        fontSize: hit.fontSize,
+      });
+    }
+  };
+
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     const sp = getScreenPoint(e as unknown as React.PointerEvent);
     const factor = e.deltaY < 0 ? 1.1 : 0.9;
-    const newZoom = Math.max(0.25, Math.min(4, currentPage.camera.zoom * factor));
-    const worldBefore = screenToWorld(sp, currentPage.camera);
-    const newX = sp.x - worldBefore.x * newZoom;
-    const newY = sp.y - worldBefore.y * newZoom;
     updateCurrentPage((p) => ({
       ...p,
-      camera: { x: newX, y: newY, zoom: newZoom },
+      camera: zoomAtScreenPoint(p.camera, sp, factor),
     }));
   };
 
   const zoomBy = (factor: number) => {
-    const cx = canvasSize.width / 2;
-    const cy = canvasSize.height / 2;
-    const newZoom = Math.max(0.25, Math.min(4, currentPage.camera.zoom * factor));
-    const worldCenter = screenToWorld({ x: cx, y: cy }, currentPage.camera);
+    const center = { x: canvasSize.width / 2, y: canvasSize.height / 2 };
     updateCurrentPage((p) => ({
       ...p,
-      camera: {
-        x: cx - worldCenter.x * newZoom,
-        y: cy - worldCenter.y * newZoom,
-        zoom: newZoom,
-      },
+      camera: zoomAtScreenPoint(p.camera, center, factor),
     }));
   };
 
@@ -699,7 +1463,7 @@ export function App() {
         { x: canvasSize.width / 2, y: canvasSize.height / 2 },
         currentPage.camera
       );
-      const obj: BoardObject = {
+      const obj: TextObj = {
         id: `katex-${Date.now()}`,
         type: 'text',
         x: center.x,
@@ -717,7 +1481,7 @@ export function App() {
         { x: canvasSize.width / 2, y: canvasSize.height / 2 },
         currentPage.camera
       );
-      const obj: BoardObject = {
+      const obj: TextObj = {
         id: `txt-${Date.now()}`,
         type: 'text',
         x: center.x,
@@ -744,8 +1508,11 @@ export function App() {
     { id: 'ray', label: t.ray, icon: <ArrowRight className="w-5 h-5" /> },
     { id: 'line', label: t.line, icon: <Minus className="w-5 h-5 -rotate-45" /> },
     { id: 'arrow', label: t.arrow, icon: <ArrowRight className="w-5 h-5 -rotate-45" /> },
+    { id: 'angle', label: t.angleTool, icon: <CornerUpRight className="w-5 h-5" /> },
     { id: 'circle', label: t.circle, icon: <Circle className="w-5 h-5" /> },
-    { id: 'polygon', label: t.polygon, icon: <Square className="w-5 h-5" /> },
+    { id: 'ellipse', label: t.ellipse, icon: <Circle className="w-5 h-5 scale-y-75" /> },
+    { id: 'rectangle', label: t.rectangle, icon: <Square className="w-5 h-5" /> },
+    { id: 'polygon', label: t.polygon, icon: <Hexagon className="w-5 h-5" /> },
     { id: 'dimension', label: t.dimension, icon: <Ruler className="w-5 h-5" /> },
     { id: 'text', label: t.text, icon: <Type className="w-5 h-5" /> },
     { id: 'katex', label: t.katex, icon: <Sigma className="w-5 h-5" /> },
@@ -756,7 +1523,7 @@ export function App() {
 
   return (
     <div className="flex flex-col w-screen h-screen bg-slate-100 text-slate-900 overflow-hidden">
-      {/* TOP BAR (hidden in presentation mode) */}
+      {/* TOP BAR */}
       {!presentationMode && (
         <header className="h-14 px-3 bg-white border-b border-slate-200 flex items-center justify-between gap-2 shrink-0 z-30 shadow-xs">
           <div className="flex items-center gap-2.5">
@@ -784,7 +1551,7 @@ export function App() {
               type="button"
               onClick={handleUndo}
               disabled={undoStack.length === 0}
-              title={t.undo}
+              title={`${t.undo} (Ctrl+Z)`}
               className="min-h-[40px] min-w-[40px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-40 flex items-center justify-center transition"
             >
               <Undo2 className="w-4 h-4" />
@@ -793,16 +1560,16 @@ export function App() {
               type="button"
               onClick={handleRedo}
               disabled={redoStack.length === 0}
-              title={t.redo}
+              title={`${t.redo} (Ctrl+Y)`}
               className="min-h-[40px] min-w-[40px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-40 flex items-center justify-center transition"
             >
               <Redo2 className="w-4 h-4" />
             </button>
-            {selectedId && (
+            {selectedIds.length > 0 && (
               <button
                 type="button"
                 onClick={handleDeleteSelected}
-                title={t.deleteSelected}
+                title={`${t.deleteSelected} (Del)`}
                 className="min-h-[40px] px-3 rounded-xl bg-rose-100 text-rose-700 hover:bg-rose-200 flex items-center gap-1.5 text-xs font-semibold transition"
               >
                 <Trash2 className="w-4 h-4" />
@@ -814,6 +1581,7 @@ export function App() {
                 if (window.confirm(t.clearConfirm)) {
                   commitObjects([]);
                   updateCurrentPage((p) => ({ ...p, steps: [] }));
+                  setSelectedIds([]);
                 }
               }}
               title={t.clearBoard}
@@ -825,7 +1593,6 @@ export function App() {
 
             <div className="h-6 w-px bg-slate-200 mx-1 hidden sm:block" />
 
-            {/* Background selector */}
             <select
               value={currentPage.background}
               onChange={(e) =>
@@ -842,7 +1609,6 @@ export function App() {
               <option value="coordinate">{t.bgCoordinate}</option>
             </select>
 
-            {/* Export buttons */}
             <button
               type="button"
               onClick={() =>
@@ -915,7 +1681,6 @@ export function App() {
 
             <div className="h-6 w-px bg-slate-200 mx-1" />
 
-            {/* Cyrillic / Latin toggle */}
             <button
               type="button"
               onClick={() => setScript((s) => (s === 'cyrl' ? 'latn' : 'cyrl'))}
@@ -924,7 +1689,6 @@ export function App() {
               {script === 'cyrl' ? 'ЋИР / LAT' : 'LAT / ĆIR'}
             </button>
 
-            {/* Presentation mode */}
             <button
               type="button"
               onClick={() => setPresentationMode(true)}
@@ -949,6 +1713,17 @@ export function App() {
 
             <button
               type="button"
+              onClick={() => setShowShortcuts((s) => !s)}
+              title={`${t.shortcutsTitle} (?)`}
+              className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition ${
+                showShortcuts ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 hover:bg-slate-200'
+              }`}
+            >
+              <HelpCircle className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowAbout(true)}
               title={t.aboutApp}
               className="min-h-[40px] min-w-[40px] rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center"
@@ -961,10 +1736,9 @@ export function App() {
 
       {/* MAIN BODY */}
       <div className="flex flex-1 overflow-hidden relative">
-        {/* LEFT SIDEBAR: TOOLS & INSTRUMENTS */}
+        {/* LEFT SIDEBAR: АЛАТИ */}
         {!presentationMode && leftOpen && (
           <aside className="w-64 bg-white border-r border-slate-200 flex flex-col overflow-y-auto shrink-0 z-20 p-3 gap-4">
-            {/* Tools Grid */}
             <div>
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
                 {t.tools}
@@ -976,8 +1750,11 @@ export function App() {
                     type="button"
                     title={tb.label}
                     onClick={() => {
-                      setTool(tb.id);
-                      setPolygonPts([]);
+                      if (tb.id === 'katex' && selectedObjects.some((o) => o.type === 'freehand')) {
+                        void handleConvertToFormula();
+                      } else {
+                        switchTool(tb.id);
+                      }
                     }}
                     className={`min-h-[44px] rounded-xl flex items-center justify-center transition ${
                       tool === tb.id
@@ -989,6 +1766,63 @@ export function App() {
                   </button>
                 ))}
               </div>
+
+              {/* Polygon Mode Quick-Pick when Polygon tool is active */}
+              {tool === 'polygon' && (
+                <div className="mt-2.5 p-2 rounded-xl bg-blue-50 border border-blue-200 space-y-2 text-xs">
+                  <div className="flex gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPolygonMode('freehand');
+                        setPolygonPts([]);
+                      }}
+                      className={`flex-1 py-1 rounded-lg font-semibold transition ${
+                        polygonMode === 'freehand'
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-white text-slate-700'
+                      }`}
+                    >
+                      {t.polygonFreehand}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPolygonMode('regular');
+                        setPolygonPts([]);
+                      }}
+                      className={`flex-1 py-1 rounded-lg font-semibold transition ${
+                        polygonMode === 'regular'
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-white text-slate-700'
+                      }`}
+                    >
+                      {t.polygonRegular}
+                    </button>
+                  </div>
+                  {polygonMode === 'regular' && (
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-semibold text-blue-900">{t.polygonSides}:</span>
+                      <div className="flex gap-1">
+                        {[3, 4, 5, 6, 8].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => setPolygonSides(n)}
+                            className={`w-6 h-6 rounded-md font-bold ${
+                              polygonSides === n
+                                ? 'bg-blue-600 text-white'
+                                : 'bg-white text-slate-700 border border-blue-200'
+                            }`}
+                          >
+                            {n}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Colors & Stroke */}
@@ -1039,6 +1873,15 @@ export function App() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setFillShape((f) => !f)}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+                    fillShape ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {t.fillShape}
+                </button>
+                <button
+                  type="button"
                   onClick={() => setShowMeasure((m) => !m)}
                   className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition ${
                     showMeasure ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-600'
@@ -1066,6 +1909,7 @@ export function App() {
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
+                  title={`${t.ruler} (Alt+K)`}
                   onClick={() =>
                     setInstruments((prev) => ({
                       ...prev,
@@ -1360,18 +2204,120 @@ export function App() {
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
+            onDoubleClick={handleDoubleClick}
             onWheel={handleWheel}
-            onContextMenu={(e) => e.preventDefault()}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              if (selectedIds.length > 0) {
+                setContextMenu({ x: e.clientX, y: e.clientY });
+              }
+            }}
             className={`w-full h-full block ${
-              tool === 'pan' ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'
+              isSpaceHeld || tool === 'pan'
+                ? 'cursor-grab active:cursor-grabbing'
+                : tool === 'select'
+                ? 'cursor-default'
+                : 'cursor-crosshair'
             }`}
           />
 
           <KatexOverlay
             objects={visibleObjects}
             camera={currentPage.camera}
-            selectedId={selectedId}
+            selectedIds={selectedIds}
+            editingId={inlineEditor?.id}
           />
+
+          {/* Shimmer overlay during Ink-to-Math recognition */}
+          {convertingBounds && (() => {
+            const tl = worldToScreen({ x: convertingBounds.x, y: convertingBounds.y }, currentPage.camera);
+            return (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: tl.x - 8,
+                  top: tl.y - 8,
+                  width: Math.max(80, convertingBounds.w * currentPage.camera.zoom + 16),
+                  height: Math.max(40, convertingBounds.h * currentPage.camera.zoom + 16),
+                  zIndex: 45,
+                }}
+                className="rounded-xl bg-violet-500/15 border-2 border-violet-500 animate-pulse flex items-center justify-center pointer-events-none"
+              >
+                <span className="px-2.5 py-1 rounded-full bg-violet-600 text-white text-xs font-semibold shadow-sm">
+                  {t.recognizingFormula}
+                </span>
+              </div>
+            );
+          })()}
+
+          {/* Inline Text / Formula Editor (Zero-Modal) */}
+          {inlineEditor && (
+            <InlineTextEditor
+              editor={inlineEditor}
+              camera={currentPage.camera}
+              t={t}
+              onCommit={handleCommitInlineEditor}
+              onCancel={() => setInlineEditor(null)}
+            />
+          )}
+
+          {/* Floating Quick-Action Pill */}
+          {tool === 'select' && !inlineEditor && (
+            <FloatingContextBar
+              selectedObjects={selectedObjects}
+              camera={currentPage.camera}
+              colors={COLORS}
+              t={t}
+              onChangeColor={(c) => {
+                const set = new Set(selectedIds);
+                commitObjects(
+                  currentPage.objects.map((o) => (set.has(o.id) ? { ...o, color: c } : o))
+                );
+              }}
+              onChangeWidth={(w) => {
+                const set = new Set(selectedIds);
+                commitObjects(
+                  currentPage.objects.map((o) => (set.has(o.id) ? { ...o, width: w } : o))
+                );
+              }}
+              onToggleDashed={() => {
+                const set = new Set(selectedIds);
+                commitObjects(
+                  currentPage.objects.map((o) => (set.has(o.id) ? { ...o, dashed: !o.dashed } : o))
+                );
+              }}
+              onConvertToFormula={() => void handleConvertToFormula()}
+              onDuplicate={handleDuplicateSelected}
+              onDelete={handleDeleteSelected}
+            />
+          )}
+
+          {/* Right-Click Context Menu */}
+          {contextMenu && (
+            <ContextMenu
+              x={contextMenu.x}
+              y={contextMenu.y}
+              hasInk={selectedObjects.some((o) => o.type === 'freehand')}
+              hasSelection={selectedIds.length > 0}
+              t={t}
+              onConvertToFormula={() => void handleConvertToFormula()}
+              onDuplicate={handleDuplicateSelected}
+              onBringToFront={() => {
+                const set = new Set(selectedIds);
+                const rest = currentPage.objects.filter((o) => !set.has(o.id));
+                const sel = currentPage.objects.filter((o) => set.has(o.id));
+                commitObjects([...rest, ...sel]);
+              }}
+              onSendToBack={() => {
+                const set = new Set(selectedIds);
+                const rest = currentPage.objects.filter((o) => !set.has(o.id));
+                const sel = currentPage.objects.filter((o) => set.has(o.id));
+                commitObjects([...sel, ...rest]);
+              }}
+              onDelete={handleDeleteSelected}
+              onClose={() => setContextMenu(null)}
+            />
+          )}
 
           <InstrumentsOverlay
             instruments={instruments}
@@ -1487,7 +2433,6 @@ export function App() {
             </button>
           </div>
 
-          {/* Presentation Exit Pill */}
           {presentationMode && (
             <button
               type="button"
@@ -1499,7 +2444,6 @@ export function App() {
           )}
         </main>
 
-        {/* SPLIT / FLOATING / EMBED APPLET */}
         {activeApplet && (
           <AppletContainer
             applet={activeApplet}
@@ -1512,7 +2456,6 @@ export function App() {
           />
         )}
 
-        {/* RIGHT SIDEBAR: APPLET HUB */}
         {!presentationMode && rightOpen && (
           <aside className="w-72 bg-white border-l border-slate-200 flex flex-col overflow-y-auto shrink-0 z-20 p-3 gap-3">
             <div className="flex items-center justify-between">
@@ -1575,7 +2518,7 @@ export function App() {
                 type="button"
                 onClick={() => {
                   setActivePageId(p.id);
-                  setSelectedId(null);
+                  setSelectedIds([]);
                   setPlaybackIndex(null);
                 }}
                 className={`px-2.5 py-1 rounded-lg font-semibold transition whitespace-nowrap ${
@@ -1624,28 +2567,9 @@ export function App() {
         </footer>
       )}
 
-      {/* TEXT / KATEX MODAL */}
-      {textModal && (
-        <TextModal
-          isKatex={textModal.isKatex}
-          t={t}
-          onCancel={() => setTextModal(null)}
-          onConfirm={(val) => {
-            const obj: BoardObject = {
-              id: `txt-${Date.now()}`,
-              type: 'text',
-              x: textModal.x,
-              y: textModal.y,
-              text: val,
-              fontSize: textModal.isKatex ? 20 : 18,
-              isKatex: textModal.isKatex,
-              color,
-              width: 1,
-            };
-            commitObjects([...currentPage.objects, obj], textModal.isKatex ? t.katex : t.text);
-            setTextModal(null);
-          }}
-        />
+      {/* SHORTCUTS CHEAT-SHEET */}
+      {showShortcuts && (
+        <ShortcutsModal t={t} onClose={() => setShowShortcuts(false)} />
       )}
 
       {/* ABOUT MODAL */}

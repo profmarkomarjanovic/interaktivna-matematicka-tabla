@@ -6,18 +6,28 @@ import { BoardObject, Camera, TextObj } from '../board/types';
 interface KatexOverlayProps {
   objects: BoardObject[];
   camera: Camera;
-  selectedId: string | null;
+  selectedIds: string[];
+  editingId?: string | null;
 }
 
-export const KatexOverlay: React.FC<KatexOverlayProps> = ({ objects, camera, selectedId }) => {
-  const textObjects = objects.filter((o): o is TextObj => o.type === 'text');
+export const KatexOverlay: React.FC<KatexOverlayProps> = ({
+  objects,
+  camera,
+  selectedIds,
+  editingId,
+}) => {
+  const textObjects = objects.filter(
+    (o): o is TextObj => o.type === 'text' && o.visible !== false && o.id !== editingId
+  );
   if (textObjects.length === 0) return null;
+
+  const selectedSet = new Set(selectedIds);
 
   return (
     <div className="absolute inset-0 pointer-events-none overflow-hidden z-10">
       {textObjects.map((obj) => {
         const sp = worldToScreen({ x: obj.x, y: obj.y }, camera);
-        const isSelected = obj.id === selectedId;
+        const isSelected = selectedSet.has(obj.id);
 
         let html = '';
         if (obj.isKatex) {
@@ -42,8 +52,9 @@ export const KatexOverlay: React.FC<KatexOverlayProps> = ({ objects, camera, sel
               transformOrigin: 'left center',
               color: obj.color,
               fontSize: `${obj.fontSize}px`,
+              opacity: obj.opacity ?? 1,
             }}
-            className={`px-1.5 py-0.5 rounded whitespace-nowrap ${
+            className={`px-1.5 py-0.5 rounded whitespace-pre-wrap ${
               isSelected ? 'ring-2 ring-blue-500 bg-blue-50/60' : ''
             }`}
           >

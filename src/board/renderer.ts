@@ -1,11 +1,14 @@
 import { formatSrNumber } from '../i18n';
+import { AlignmentGuide, getEditableVertices, getSelectionBounds } from './geometry';
 import {
+  BBox,
   BackgroundType,
   BoardObject,
   Camera,
   PX_PER_CM,
   PX_PER_MM,
   SnapResult,
+  Vec2,
 } from './types';
 
 const imageCache = new Map<string, HTMLImageElement>();
@@ -42,7 +45,7 @@ export function renderBackground(
   const worldBottom = (height - cam.y) / cam.zoom;
 
   const drawGridLines = (step: number, color: string, lineWidth: number) => {
-    if (step * cam.zoom < 4) return; // Skip too dense lines when zoomed out
+    if (step * cam.zoom < 4) return;
     ctx.strokeStyle = color;
     ctx.lineWidth = lineWidth;
     ctx.beginPath();
@@ -90,37 +93,31 @@ export function renderBackground(
   } else if (bg === 'coordinate') {
     drawGridLines(PX_PER_CM, 'rgba(148, 163, 184, 0.3)', 1);
 
-    // Axes through world origin (0, 0)
     const ox = cam.x;
     const oy = cam.y;
 
     ctx.strokeStyle = '#1e293b';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    // X axis
     ctx.moveTo(0, oy);
     ctx.lineTo(width, oy);
-    // Y axis
     ctx.moveTo(ox, 0);
     ctx.lineTo(ox, height);
     ctx.stroke();
 
-    // Axis arrows
     ctx.fillStyle = '#1e293b';
-    // X arrow
     ctx.beginPath();
     ctx.moveTo(width - 12, oy - 5);
     ctx.lineTo(width - 2, oy);
     ctx.lineTo(width - 12, oy + 5);
     ctx.fill();
-    // Y arrow
+
     ctx.beginPath();
     ctx.moveTo(ox - 5, 12);
     ctx.lineTo(ox, 2);
     ctx.lineTo(ox + 5, 12);
     ctx.fill();
 
-    // Tick numbers in 1 cm units
     ctx.font = '11px Inter, sans-serif';
     ctx.fillStyle = '#475569';
     ctx.textAlign = 'center';
@@ -155,7 +152,6 @@ export function renderBackground(
       }
     }
 
-    // Origin label
     ctx.fillText('0', ox - 6, oy + 12);
   }
 }
@@ -175,28 +171,44 @@ function drawArrowHead(
   ctx.fill();
 }
 
+function applyStrokeStyle(ctx: CanvasRenderingContext2D, obj: BoardObject) {
+  const style = obj.strokeStyle ?? (obj.dashed ? 'dashed' : 'solid');
+  if (style === 'dashed') {
+    ctx.setLineDash([8, 6]);
+  } else if (style === 'dotted') {
+    ctx.setLineDash([2, 5]);
+  } else {
+    ctx.setLineDash([]);
+  }
+}
+
 export function renderBoardObjects(
   ctx: CanvasRenderingContext2D,
   objects: BoardObject[],
   cam: Camera,
-  selectedId: string | null,
-  onImageLoad?: () => void
+  selectedIds: string[] | string | null,
+  onImageLoad?: () => void,
+  erasingIds?: Set<string>
 ) {
+  const selectedSet = new Set<string>(
+    Array.isArray(selectedIds) ? selectedIds : selectedIds ? [selectedIds] : []
+  );
+
   ctx.save();
   ctx.translate(cam.x, cam.y);
   ctx.scale(cam.zoom, cam.zoom);
 
   for (const obj of objects) {
-    const isSelected = obj.id === selectedId;
+    if (obj.visible === false) continue;
+    const isErasing = erasingIds?.has(obj.id) ?? false;
     ctx.save();
+    ctx.globalAlpha = isErasing ? 0.28 : obj.opacity ?? 1;
     ctx.strokeStyle = obj.color;
     ctx.fillStyle = obj.color;
     ctx.lineWidth = obj.width;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    if (obj.dashed) {
-      ctx.setLineDash([8, 6]);
-    }
+    applyStrokeStyle(ctx, obj);
 
     if (obj.type === 'freehand') {
       if (obj.points.length === 1) {
@@ -205,7 +217,6 @@ export function renderBoardObjects(
         ctx.fill();
       } else if (obj.points.length > 1) {
         if (obj.isPenPressure) {
-          // Variable width segments for Xenx-Tech / Wacom stylus pressure
           for (let i = 0; i < obj.points.length - 1; i++) {
             const p0 = obj.points[i];
             const p1 = obj.points[i + 1];
@@ -266,10 +277,10 @@ export function renderBoardObjects(
 
       if (obj.kind === 'arrow' && len > 1) {
         ctx.setLineDash([]);
-        drawArrowHead(ctx, obj.x2, obj.y2, angle, Math.max(10, obj.width * 3.5));
+        const arrowSize = Math.max(10 / cam.zoom, obj.width * 3.5);
+        drawArrowHead(ctx, obj.x2, obj.y2, angle, arrowSize);
       }
 
-      // Tick marks for congruence (oznake jednakosti)
       if (obj.tickMarks && obj.tickMarks > 0 && len > 10) {
         ctx.setLineDash([]);
         const mx = (obj.x1 + obj.x2) / 2;
@@ -289,7 +300,6 @@ export function renderBoardObjects(
         }
       }
 
-      // Length label in cm
       if (obj.showLength && len > 1) {
         const mx = (obj.x1 + obj.x2) / 2;
         const my = (obj.y1 + obj.y2) / 2;
@@ -307,10 +317,14 @@ export function renderBoardObjects(
       const sa = obj.startAngle ?? 0;
       const ea = obj.endAngle ?? Math.PI * 2;
       ctx.arc(obj.cx, obj.cy, obj.r, sa, ea);
+      if (obj.fillColor) {
+        ctx.fillStyle = obj.fillColor;
+        ctx.fill();
+      }
       ctx.stroke();
 
-      // Center dot
       ctx.setLineDash([]);
+      ctx.fillStyle = obj.color;
       ctx.beginPath();
       ctx.arc(obj.cx, obj.cy, 2.5, 0, Math.PI * 2);
       ctx.fill();
@@ -319,6 +333,90 @@ export function renderBoardObjects(
         const rCm = formatSrNumber(obj.r / PX_PER_CM, 1);
         ctx.font = '600 13px Inter, sans-serif';
         ctx.fillText(`r = ${rCm} cm`, obj.cx + obj.r * 0.4, obj.cy - 8);
+      }
+    } else if (obj.type === 'ellipse') {
+      ctx.save();
+      ctx.translate(obj.cx, obj.cy);
+      if (obj.rotation) ctx.rotate(obj.rotation);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, Math.max(1, obj.rx), Math.max(1, obj.ry), 0, 0, Math.PI * 2);
+      if (obj.fillColor) {
+        ctx.fillStyle = obj.fillColor;
+        ctx.fill();
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = obj.color;
+      ctx.beginPath();
+      ctx.arc(0, 0, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      if (obj.showRadius) {
+        const rxCm = formatSrNumber(obj.rx / PX_PER_CM, 1);
+        const ryCm = formatSrNumber(obj.ry / PX_PER_CM, 1);
+        ctx.font = '600 12px Inter, sans-serif';
+        ctx.fillStyle = obj.color;
+        ctx.fillText(`${rxCm} × ${ryCm} cm`, obj.cx + 8, obj.cy - 8);
+      }
+    } else if (obj.type === 'rectangle') {
+      const cx = obj.x + obj.w / 2;
+      const cy = obj.y + obj.h / 2;
+      ctx.save();
+      if (obj.rotation) {
+        ctx.translate(cx, cy);
+        ctx.rotate(obj.rotation);
+        ctx.translate(-cx, -cy);
+      }
+      ctx.beginPath();
+      ctx.rect(obj.x, obj.y, obj.w, obj.h);
+      if (obj.fillColor) {
+        ctx.fillStyle = obj.fillColor;
+        ctx.fill();
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      if (obj.showDimensions && obj.w > 8 && obj.h > 8) {
+        const wCm = formatSrNumber(obj.w / PX_PER_CM, 1);
+        const hCm = formatSrNumber(obj.h / PX_PER_CM, 1);
+        ctx.font = '600 12px Inter, sans-serif';
+        ctx.fillStyle = obj.color;
+        ctx.textAlign = 'center';
+        ctx.fillText(`${wCm} × ${hCm} cm`, cx, obj.y - 10);
+      }
+    } else if (obj.type === 'angle') {
+      const armLen = obj.r * 1.35;
+      // Draw two arms
+      ctx.beginPath();
+      ctx.moveTo(obj.cx + Math.cos(obj.startAngle) * armLen, obj.cy + Math.sin(obj.startAngle) * armLen);
+      ctx.lineTo(obj.cx, obj.cy);
+      ctx.lineTo(obj.cx + Math.cos(obj.endAngle) * armLen, obj.cy + Math.sin(obj.endAngle) * armLen);
+      ctx.stroke();
+
+      // Draw arc
+      ctx.beginPath();
+      let diff = obj.endAngle - obj.startAngle;
+      while (diff < 0) diff += Math.PI * 2;
+      while (diff >= Math.PI * 2) diff -= Math.PI * 2;
+      const ccw = diff > Math.PI;
+      ctx.arc(obj.cx, obj.cy, obj.r, obj.startAngle, obj.endAngle, ccw);
+      ctx.stroke();
+
+      if (obj.showDegrees !== false) {
+        const deg = Math.round(((ccw ? Math.PI * 2 - diff : diff) * 180) / Math.PI);
+        const midAng = ccw
+          ? obj.startAngle - (Math.PI * 2 - diff) / 2
+          : obj.startAngle + diff / 2;
+        ctx.font = 'bold 13px Inter, sans-serif';
+        ctx.fillStyle = obj.color;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(
+          `${deg}°`,
+          obj.cx + Math.cos(midAng) * (obj.r + 16),
+          obj.cy + Math.sin(midAng) * (obj.r + 16)
+        );
       }
     } else if (obj.type === 'polygon') {
       if (obj.points.length >= 2) {
@@ -347,7 +445,6 @@ export function renderBoardObjects(
       const bx = obj.x2 + nx * obj.offset;
       const by = obj.y2 + ny * obj.offset;
 
-      // Extension lines
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
@@ -357,7 +454,6 @@ export function renderBoardObjects(
       ctx.lineTo(bx, by);
       ctx.stroke();
 
-      // Main dimension line
       ctx.setLineDash([]);
       ctx.lineWidth = 1.6;
       ctx.beginPath();
@@ -390,24 +486,151 @@ export function renderBoardObjects(
       }
     }
 
-    if (isSelected) {
-      ctx.setLineDash([5, 4]);
+    // Highlight individual point/image if selected
+    if (selectedSet.has(obj.id) && obj.type === 'point') {
+      ctx.setLineDash([4, 3]);
       ctx.strokeStyle = '#2563eb';
       ctx.lineWidth = 1.5 / cam.zoom;
-      if (obj.type === 'point') {
-        ctx.beginPath();
-        ctx.arc(obj.x, obj.y, 10, 0, Math.PI * 2);
-        ctx.stroke();
-      } else if (obj.type === 'circle') {
-        ctx.beginPath();
-        ctx.arc(obj.cx, obj.cy, obj.r + 5, 0, Math.PI * 2);
-        ctx.stroke();
-      } else if (obj.type === 'image') {
-        ctx.strokeRect(obj.x - 4, obj.y - 4, obj.imgWidth + 8, obj.imgHeight + 8);
-      }
+      ctx.beginPath();
+      ctx.arc(obj.x, obj.y, 10, 0, Math.PI * 2);
+      ctx.stroke();
     }
 
     ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+export type HandleKind =
+  | 'nw'
+  | 'n'
+  | 'ne'
+  | 'e'
+  | 'se'
+  | 's'
+  | 'sw'
+  | 'w'
+  | 'rotate'
+  | `vertex-${number}`;
+
+export function getBBoxHandles(bounds: BBox, zoom: number): Array<{ kind: HandleKind; pt: Vec2 }> {
+  const { x, y, w, h, cx } = bounds;
+  const rotOffset = 24 / zoom;
+  return [
+    { kind: 'nw', pt: { x, y } },
+    { kind: 'n', pt: { x: cx, y } },
+    { kind: 'ne', pt: { x: x + w, y } },
+    { kind: 'e', pt: { x: x + w, y: y + h / 2 } },
+    { kind: 'se', pt: { x: x + w, y: y + h } },
+    { kind: 's', pt: { x: cx, y: y + h } },
+    { kind: 'sw', pt: { x, y: y + h } },
+    { kind: 'w', pt: { x, y: y + h / 2 } },
+    { kind: 'rotate', pt: { x: cx, y: y - rotOffset } },
+  ];
+}
+
+export function renderSelectionOverlay(
+  ctx: CanvasRenderingContext2D,
+  selectedObjects: BoardObject[],
+  cam: Camera,
+  marquee: { x: number; y: number; w: number; h: number } | null,
+  guides: AlignmentGuide[],
+  canvasWidth: number,
+  canvasHeight: number
+) {
+  ctx.save();
+
+  // Smart alignment guides
+  if (guides.length > 0) {
+    ctx.strokeStyle = '#ec4899';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    for (const g of guides) {
+      ctx.beginPath();
+      if (g.axis === 'x') {
+        const sx = g.pos * cam.zoom + cam.x;
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, canvasHeight);
+      } else {
+        const sy = g.pos * cam.zoom + cam.y;
+        ctx.moveTo(0, sy);
+        ctx.lineTo(canvasWidth, sy);
+      }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  // Marquee box
+  if (marquee) {
+    const sx = marquee.x * cam.zoom + cam.x;
+    const sy = marquee.y * cam.zoom + cam.y;
+    const sw = marquee.w * cam.zoom;
+    const sh = marquee.h * cam.zoom;
+    ctx.fillStyle = 'rgba(37, 99, 235, 0.08)';
+    ctx.strokeStyle = '#2563eb';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(sx, sy, sw, sh);
+    ctx.strokeRect(sx, sy, sw, sh);
+  }
+
+  // Selection bounding box & handles
+  const bounds = getSelectionBounds(selectedObjects);
+  if (bounds) {
+    const sx = bounds.x * cam.zoom + cam.x;
+    const sy = bounds.y * cam.zoom + cam.y;
+    const sw = bounds.w * cam.zoom;
+    const sh = bounds.h * cam.zoom;
+
+    ctx.strokeStyle = '#2563eb';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([5, 4]);
+    ctx.strokeRect(sx - 4, sy - 4, sw + 8, sh + 8);
+    ctx.setLineDash([]);
+
+    // Rotation stem
+    const rotHandleY = sy - 24;
+    ctx.beginPath();
+    ctx.moveTo(sx + sw / 2, sy - 4);
+    ctx.lineTo(sx + sw / 2, rotHandleY);
+    ctx.stroke();
+
+    // 8 resize handles + rotate handle
+    const handles = getBBoxHandles(bounds, cam.zoom);
+    for (const h of handles) {
+      const hx = h.pt.x * cam.zoom + cam.x;
+      const hy = h.pt.y * cam.zoom + cam.y;
+      ctx.fillStyle = h.kind === 'rotate' ? '#2563eb' : '#ffffff';
+      ctx.strokeStyle = '#2563eb';
+      ctx.lineWidth = 1.75;
+      ctx.beginPath();
+      if (h.kind === 'rotate') {
+        ctx.arc(hx, hy, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.rect(hx - 4, hy - 4, 8, 8);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    // Vertex / endpoint handles for single segment/polygon/angle
+    if (selectedObjects.length === 1) {
+      const verts = getEditableVertices(selectedObjects[0]);
+      for (const v of verts) {
+        const vx = v.x * cam.zoom + cam.x;
+        const vy = v.y * cam.zoom + cam.y;
+        ctx.fillStyle = '#fef3c7';
+        ctx.strokeStyle = '#d97706';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(vx, vy, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
   }
 
   ctx.restore();

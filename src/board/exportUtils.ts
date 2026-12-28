@@ -89,7 +89,15 @@ export function exportPageToSvg(
       }
     } else if (obj.type === 'circle') {
       parts.push(
-        `<circle cx="${obj.cx}" cy="${obj.cy}" r="${obj.r}" fill="none" stroke="${obj.color}" stroke-width="${obj.width}"${dash} />`
+        `<circle cx="${obj.cx}" cy="${obj.cy}" r="${obj.r}" fill="${obj.fillColor ?? 'none'}" stroke="${obj.color}" stroke-width="${obj.width}"${dash} />`
+      );
+    } else if (obj.type === 'ellipse') {
+      parts.push(
+        `<ellipse cx="${obj.cx}" cy="${obj.cy}" rx="${obj.rx}" ry="${obj.ry}" fill="${obj.fillColor ?? 'none'}" stroke="${obj.color}" stroke-width="${obj.width}"${dash} />`
+      );
+    } else if (obj.type === 'rectangle') {
+      parts.push(
+        `<rect x="${obj.x}" y="${obj.y}" width="${obj.w}" height="${obj.h}" fill="${obj.fillColor ?? 'none'}" stroke="${obj.color}" stroke-width="${obj.width}"${dash} />`
       );
     } else if (obj.type === 'polygon' && obj.points.length >= 2) {
       const pts = obj.points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
