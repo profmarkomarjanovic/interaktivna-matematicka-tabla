@@ -3923,6 +3923,60 @@ export function App() {
                   currentPage.objects.map((o) => (set.has(o.id) ? { ...o, width: w } : o))
                 );
               }}
+              onChangeOpacity={(opacity) => {
+                const set = new Set(selectedIds);
+                commitObjects(
+                  currentPage.objects.map((o) => (set.has(o.id) ? { ...o, opacity } : o))
+                );
+              }}
+              onToggleFill={() => {
+                const set = new Set(selectedIds);
+                commitObjects(
+                  currentPage.objects.map((o) => {
+                    if (!set.has(o.id)) return o;
+                    if (
+                      o.type === 'rectangle' ||
+                      o.type === 'circle' ||
+                      o.type === 'ellipse' ||
+                      o.type === 'polygon'
+                    ) {
+                      return { ...o, fillColor: o.fillColor ? undefined : `${o.color}22` };
+                    }
+                    return o;
+                  })
+                );
+              }}
+              onToggleLock={() => {
+                const set = new Set(selectedIds);
+                const allLocked = selectedObjects.every((o) => Boolean(o.locked));
+                commitObjects(
+                  currentPage.objects.map((o) =>
+                    set.has(o.id) ? { ...o, locked: !allLocked } : o
+                  )
+                );
+              }}
+              onBringToFront={() => {
+                const set = new Set(selectedIds);
+                const rest = currentPage.objects.filter((o) => !set.has(o.id));
+                const sel = currentPage.objects.filter((o) => set.has(o.id));
+                commitObjects([...rest, ...sel]);
+              }}
+              onSendToBack={() => {
+                const set = new Set(selectedIds);
+                const sel = currentPage.objects.filter((o) => set.has(o.id));
+                const rest = currentPage.objects.filter((o) => !set.has(o.id));
+                commitObjects([...sel, ...rest]);
+              }}
+              onChangeKatexSize={(delta) => {
+                const set = new Set(selectedIds);
+                commitObjects(
+                  currentPage.objects.map((o) =>
+                    set.has(o.id) && o.type === 'text' && o.isKatex
+                      ? { ...o, fontSize: Math.max(12, Math.min(72, o.fontSize + delta)) }
+                      : o
+                  )
+                );
+              }}
               onToggleDashed={() => {
                 const set = new Set(selectedIds);
                 commitObjects(

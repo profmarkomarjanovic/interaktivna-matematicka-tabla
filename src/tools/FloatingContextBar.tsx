@@ -1,5 +1,19 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowLeftRight, Copy, Edit3, Link2, Scissors, Sigma, Trash2, Wand2 } from 'lucide-react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowLeftRight,
+  ArrowUp,
+  Copy,
+  Edit3,
+  Link2,
+  Lock,
+  PaintBucket,
+  Scissors,
+  Sigma,
+  Trash2,
+  Unlock,
+  Wand2,
+} from 'lucide-react';
 import { getSegmentExtensions, getSelectionBounds, worldToScreen } from '../board/geometry';
 import { DEFAULT_TEXT_STYLE, TextStyleState } from '../board/textStyles';
 import {
@@ -33,6 +47,12 @@ interface FloatingContextBarProps {
   t: Translations;
   onChangeColor: (color: string) => void;
   onChangeWidth: (width: number) => void;
+  onChangeOpacity?: (opacity: number) => void;
+  onToggleFill?: () => void;
+  onToggleLock?: () => void;
+  onBringToFront?: () => void;
+  onSendToBack?: () => void;
+  onChangeKatexSize?: (delta: number) => void;
   onToggleDashed: () => void;
   onToggleEndpoints?: () => void;
   onTogglePointNames?: () => void;
@@ -55,6 +75,54 @@ interface FloatingContextBarProps {
   onDelete: () => void;
 }
 
+export function computeNonOverlappingBarPosition(
+  objRect: { left: number; top: number; right: number; bottom: number },
+  barSize: { width: number; height: number },
+  containerSize: { width: number; height: number }
+): { left: number; top: number } {
+  const pad = 10;
+  const topGap = 28; // leave room for rotation stem above selection
+  const sideGap = 14;
+  const maxLeft = Math.max(pad, containerSize.width - barSize.width - pad);
+  const maxTop = Math.max(pad, containerSize.height - barSize.height - pad);
+  const clampX = (x: number) => Math.max(pad, Math.min(maxLeft, x));
+  const clampY = (y: number) => Math.max(pad, Math.min(maxTop, y));
+
+  const centerX = (objRect.left + objRect.right) / 2 - barSize.width / 2;
+
+  // 1. Try ABOVE the selected object
+  const aboveTop = objRect.top - barSize.height - topGap;
+  if (aboveTop >= pad) {
+    return { left: clampX(centerX), top: aboveTop };
+  }
+
+  // 2. Try BELOW the selected object
+  const belowTop = objRect.bottom + sideGap;
+  if (belowTop + barSize.height <= containerSize.height - pad) {
+    return { left: clampX(centerX), top: belowTop };
+  }
+
+  // 3. Try RIGHT of the selected object
+  const rightLeft = objRect.right + sideGap;
+  if (rightLeft + barSize.width <= containerSize.width - pad) {
+    return { left: rightLeft, top: clampY(objRect.top) };
+  }
+
+  // 4. Try LEFT of the selected object
+  const leftX = objRect.left - barSize.width - sideGap;
+  if (leftX >= pad) {
+    return { left: leftX, top: clampY(objRect.top) };
+  }
+
+  // 5. Fallback for huge objects filling the entire viewport: place at bottom or top edge
+  const spaceAbove = objRect.top;
+  const spaceBelow = containerSize.height - objRect.bottom;
+  return {
+    left: clampX(centerX),
+    top: spaceBelow >= spaceAbove ? maxTop : pad,
+  };
+}
+
 export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
   selectedObjects,
   camera,
@@ -62,6 +130,12 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
   t,
   onChangeColor,
   onChangeWidth,
+  onChangeOpacity,
+  onToggleFill,
+  onToggleLock,
+  onBringToFront,
+  onSendToBack,
+  onChangeKatexSize,
   onToggleDashed,
   onToggleEndpoints,
   onTogglePointNames,
@@ -89,6 +163,15 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
   const [segDraft0, setSegDraft0] = useState<string>('');
   const [segDraft1, setSegDraft1] = useState<string>('');
   const [editingPointInput, setEditingPointInput] = useState<boolean>(false);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const [barSize, setBarSize] = useState<{ width: number; height: number }>({
+    width: 480,
+    height: 46,
+  });
+  const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
+    width: typeof window !== 'undefined' ? window.innerWidth - 260 : 900,
+    height: typeof window !== 'undefined' ? window.innerHeight - 80 : 680,
+  });
 
   const singleSelectedId = selectedObjects.length === 1 ? selectedObjects[0].id : null;
   const singleSelectedObj = selectedObjects.length === 1 ? selectedObjects[0] : null;
@@ -117,13 +200,55 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
     }
   }, [singleSelectedId, serializedShapeLabels, editingPointInput, singleSelectedObj]);
 
-  if (selectedObjects.length === 0) return null;
   const bounds = getSelectionBounds(selectedObjects);
+  const boundsKey = bounds
+    ? `${Math.round(bounds.x)},${Math.round(bounds.y)},${Math.round(bounds.w)},${Math.round(bounds.h)},${camera.x.toFixed(1)},${camera.y.toFixed(1)},${camera.zoom.toFixed(2)},${selectedObjects.length}`
+    : '';
+
+  useLayoutEffect(() => {
+    const el = barRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const parent = el.offsetParent as HTMLElement | null;
+    const pw = parent ? parent.clientWidth : window.innerWidth;
+    const ph = parent ? parent.clientHeight : window.innerHeight;
+    setBarSize((prev) =>
+      Math.abs(prev.width - rect.width) > 2 || Math.abs(prev.height - rect.height) > 2
+        ? { width: rect.width, height: rect.height }
+        : prev
+    );
+    setContainerSize((prev) =>
+      prev.width !== pw || prev.height !== ph ? { width: pw, height: ph } : prev
+    );
+  }, [boundsKey, arrowPicker, pointIndexPickerOpen]);
+
+  if (selectedObjects.length === 0) return null;
   if (!bounds) return null;
 
-  const topLeft = worldToScreen({ x: bounds.cx, y: bounds.y }, camera);
+  const sTopLeft = worldToScreen({ x: bounds.x, y: bounds.y }, camera);
+  const sBotRight = worldToScreen({ x: bounds.x + bounds.w, y: bounds.y + bounds.h }, camera);
   const hasInk = selectedObjects.some((o) => o.type === 'freehand');
   const isSingleImage = selectedObjects.length === 1 && selectedObjects[0].type === 'image';
+  const isClosedShape = selectedObjects.some(
+    (o) =>
+      o.type === 'rectangle' ||
+      o.type === 'circle' ||
+      o.type === 'ellipse' ||
+      o.type === 'polygon'
+  );
+  const hasFill = selectedObjects.some(
+    (o) =>
+      (o.type === 'rectangle' ||
+        o.type === 'circle' ||
+        o.type === 'ellipse' ||
+        o.type === 'polygon') &&
+      Boolean(o.fillColor)
+  );
+  const isLocked = selectedObjects.every((o) => Boolean(o.locked));
+  const katexObjects = selectedObjects.filter(
+    (o): o is TextObj => o.type === 'text' && Boolean(o.isKatex)
+  );
+  const isSingleKatex = katexObjects.length === 1 && selectedObjects.length === 1;
   const singlePoint =
     selectedObjects.length === 1 && selectedObjects[0].type === 'point'
       ? (selectedObjects[0] as PointObj)
@@ -173,8 +298,16 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
     plainTextObjects.length > 0 && plainTextObjects.length === selectedObjects.length;
   const first = selectedObjects[0];
 
-  const top = Math.max(12, topLeft.y - 68);
-  const left = Math.max(isPlainTextSelection ? 280 : 180, topLeft.x);
+  const { left, top } = computeNonOverlappingBarPosition(
+    {
+      left: sTopLeft.x,
+      top: sTopLeft.y,
+      right: sBotRight.x,
+      bottom: sBotRight.y,
+    },
+    barSize,
+    containerSize
+  );
 
   if (isPlainTextSelection && onChangeTextStyle) {
     const firstText = plainTextObjects[0];
@@ -191,15 +324,15 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
 
     return (
       <div
+        ref={barRef}
         style={{
           position: 'absolute',
           left,
           top,
-          transform: 'translateX(-50%)',
           zIndex: 35,
         }}
         onPointerDown={(e) => e.stopPropagation()}
-        className="flex items-center gap-1.5"
+        className="flex items-center gap-1.5 flex-wrap max-w-[92vw]"
       >
         <TextFormatBar
           style={currentStyle}
@@ -241,21 +374,21 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
 
   return (
     <div
+      ref={barRef}
       style={{
         position: 'absolute',
         left,
         top,
-        transform: 'translateX(-50%)',
         zIndex: 35,
       }}
       onPointerDown={(e) => e.stopPropagation()}
-      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 shadow-lg"
+      className="flex items-center flex-wrap gap-1.5 px-2.5 py-1.5 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200 shadow-lg max-w-[90vw]"
     >
       {!isSingleImage && (
         <>
-          {/* Color dots */}
+          {/* Color dots + custom color picker */}
           <div className="flex items-center gap-1 pr-1.5 border-r border-slate-200">
-            {colors.slice(0, 5).map((c) => (
+            {colors.slice(0, 6).map((c) => (
               <button
                 key={c}
                 type="button"
@@ -266,38 +399,111 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
                 }`}
               />
             ))}
+            <input
+              type="color"
+              value={first.color.startsWith('#') ? first.color : '#0f172a'}
+              onChange={(e) => onChangeColor(e.target.value)}
+              title="Izaberi proizvoljnu boju"
+              className="w-5 h-5 rounded-full border border-slate-300 cursor-pointer bg-transparent p-0"
+            />
           </div>
 
-          {/* Stroke width quick step */}
-          <div className="flex items-center gap-0.5 pr-1.5 border-r border-slate-200">
-            {[2, 4, 6].map((w) => (
-              <button
-                key={w}
-                type="button"
-                onClick={() => onChangeWidth(w)}
-                className={`w-6 h-6 rounded-lg flex items-center justify-center transition ${
-                  first.width === w ? 'bg-blue-100 text-blue-700' : 'hover:bg-slate-100 text-slate-600'
-                }`}
-              >
-                <span
-                  style={{ width: w + 2, height: w + 2 }}
-                  className="rounded-full bg-current block"
-                />
-              </button>
-            ))}
-          </div>
+          {/* Stroke width slider */}
+          {!isSingleKatex && (
+            <div className="flex items-center gap-1 pr-1.5 border-r border-slate-200 text-[10px] font-semibold text-slate-600">
+              <input
+                type="range"
+                min={1}
+                max={12}
+                value={first.width}
+                onChange={(e) => onChangeWidth(Number(e.target.value))}
+                title={`${t.thickness}: ${first.width}px`}
+                className="w-14 accent-blue-600 cursor-pointer"
+              />
+              <span className="w-6 text-right font-mono">{first.width}px</span>
+            </div>
+          )}
+
+          {/* Opacity slider */}
+          {onChangeOpacity && (
+            <div className="flex items-center gap-1 pr-1.5 border-r border-slate-200 text-[10px] font-semibold text-slate-600">
+              <span className="text-slate-400">α</span>
+              <input
+                type="range"
+                min={15}
+                max={100}
+                step={5}
+                value={Math.round((first.opacity ?? 1) * 100)}
+                onChange={(e) => onChangeOpacity(Number(e.target.value) / 100)}
+                title={`Providnost: ${Math.round((first.opacity ?? 1) * 100)}%`}
+                className="w-12 accent-violet-600 cursor-pointer"
+              />
+            </div>
+          )}
 
           {/* Dash toggle */}
-          <button
-            type="button"
-            onClick={onToggleDashed}
-            title={t.dashedLine}
-            className={`px-2 py-1 rounded-lg text-xs font-bold transition ${
-              first.dashed ? 'bg-blue-100 text-blue-700' : 'hover:bg-slate-100 text-slate-600'
-            }`}
-          >
-            ---
-          </button>
+          {!isSingleKatex && (
+            <button
+              type="button"
+              onClick={onToggleDashed}
+              title={t.dashedLine}
+              className={`px-2 py-1 rounded-lg text-xs font-bold transition ${
+                first.dashed ? 'bg-blue-100 text-blue-700' : 'hover:bg-slate-100 text-slate-600'
+              }`}
+            >
+              ---
+            </button>
+          )}
+
+          {/* Fill toggle for closed shapes */}
+          {isClosedShape && onToggleFill && (
+            <button
+              type="button"
+              onClick={onToggleFill}
+              title={t.fillShape}
+              className={`p-1.5 rounded-lg transition ${
+                hasFill ? 'bg-blue-100 text-blue-700' : 'hover:bg-slate-100 text-slate-600'
+              }`}
+            >
+              <PaintBucket className="w-3.5 h-3.5" />
+            </button>
+          )}
+
+          {/* KaTeX formula edit & size */}
+          {isSingleKatex && (
+            <div className="flex items-center gap-1 pr-1.5 border-r border-slate-200">
+              {onEditText && (
+                <button
+                  type="button"
+                  onClick={() => onEditText(katexObjects[0])}
+                  title="Izmeni formulu"
+                  className="p-1.5 rounded-lg hover:bg-violet-50 text-violet-700 transition"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {onChangeKatexSize && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onChangeKatexSize(-2)}
+                    title="Smanji formulu"
+                    className="px-1.5 py-0.5 rounded-md hover:bg-slate-100 text-xs font-bold text-slate-700"
+                  >
+                    A-
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeKatexSize(2)}
+                    title="Povećaj formulu"
+                    className="px-1.5 py-0.5 rounded-md hover:bg-slate-100 text-xs font-bold text-slate-700"
+                  >
+                    A+
+                  </button>
+                </>
+              )}
+            </div>
+          )}
 
           {/* Segment / Polyline / Polygon point names & endpoints */}
           {singleLabeledShape && (onTogglePointNames || (singlePolygon && onToggleEndpoints)) && (
@@ -869,6 +1075,44 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
         >
           <Sigma className="w-3.5 h-3.5" />
         </button>
+      )}
+
+      {/* Z-Order & Lock */}
+      {(onBringToFront || onSendToBack || onToggleLock) && (
+        <div className="flex items-center gap-0.5 pl-1 border-l border-slate-200">
+          {onBringToFront && (
+            <button
+              type="button"
+              onClick={onBringToFront}
+              title="Pošalji napred"
+              className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 transition"
+            >
+              <ArrowUp className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {onSendToBack && (
+            <button
+              type="button"
+              onClick={onSendToBack}
+              title="Pošalji nazad"
+              className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 transition"
+            >
+              <ArrowDown className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {onToggleLock && (
+            <button
+              type="button"
+              onClick={onToggleLock}
+              title={isLocked ? 'Otključaj' : 'Zaključaj'}
+              className={`p-1.5 rounded-lg transition ${
+                isLocked ? 'bg-amber-100 text-amber-700' : 'hover:bg-slate-100 text-slate-600'
+              }`}
+            >
+              {isLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+            </button>
+          )}
+        </div>
       )}
 
       {/* Duplicate */}

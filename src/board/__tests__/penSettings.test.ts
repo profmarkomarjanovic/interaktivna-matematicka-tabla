@@ -7,6 +7,7 @@ import {
 } from '../penSettings';
 import { lassoIntersects, pointInPolygon } from '../geometry';
 import { BoardObject } from '../types';
+import { computeNonOverlappingBarPosition } from '../../tools/FloatingContextBar';
 
 describe('penSettings', () => {
   it('applies deadzone and maxCap before linear mapping', () => {
@@ -103,5 +104,25 @@ describe('penSettings', () => {
 
     expect(lassoIntersects(lasso, insideStroke)).toBe(true);
     expect(lassoIntersects(lasso, outsidePoint)).toBe(false);
+  });
+
+  it('positions FloatingContextBar without overlapping selected object', () => {
+    const container = { width: 1000, height: 700 };
+    const bar = { width: 400, height: 48 };
+
+    // Normal object in center -> placed ABOVE
+    const centerObj = { left: 300, top: 250, right: 500, bottom: 350 };
+    const posAbove = computeNonOverlappingBarPosition(centerObj, bar, container);
+    expect(posAbove.top + bar.height).toBeLessThanOrEqual(centerObj.top);
+
+    // Object near top edge -> placed BELOW (never covering object)
+    const topObj = { left: 300, top: 15, right: 500, bottom: 120 };
+    const posBelow = computeNonOverlappingBarPosition(topObj, bar, container);
+    expect(posBelow.top).toBeGreaterThanOrEqual(topObj.bottom);
+
+    // Tall object spanning top-to-bottom -> placed to the RIGHT
+    const tallObj = { left: 100, top: 10, right: 350, bottom: 690 };
+    const posRight = computeNonOverlappingBarPosition(tallObj, bar, container);
+    expect(posRight.left).toBeGreaterThanOrEqual(tallObj.right);
   });
 });
