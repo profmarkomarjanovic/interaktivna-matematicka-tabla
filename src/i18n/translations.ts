@@ -94,6 +94,8 @@ export interface Translations {
   palmRejection: string;
   xenxPenMode: string;
   xenxPenHint: string;
+  penTabletSettings: string;
+  penTabletHint: string;
   dashedLine: string;
   showMeasure: string;
   showEndpoints: string;
@@ -268,6 +270,8 @@ export const translations: Record<ScriptType, Translations> = {
     palmRejection: 'Само оловка (игнориши длан)',
     xenxPenMode: 'Xenx-Tech оловка активна',
     xenxPenHint: 'Подршка за притисак, нагиб и дугме на оловци',
+    penTabletSettings: 'Табла и оловка',
+    penTabletHint: 'Подешавање притиска, криве, стабилизатора, дугмади оловке и WebHID дијагностике',
     dashedLine: 'Испрекидана линија',
     showMeasure: 'Прикажи меру',
     showEndpoints: 'Прикажи тачке',
@@ -432,6 +436,8 @@ export const translations: Record<ScriptType, Translations> = {
     palmRejection: 'Samo olovka (ignoriši dlan)',
     xenxPenMode: 'Xenx-Tech olovka aktivna',
     xenxPenHint: 'Podrška za pritisak, nagib i dugme na olovci',
+    penTabletSettings: 'Tabla i olovka',
+    penTabletHint: 'Podešavanje pritiska, krive, stabilizatora, dugmadi olovke i WebHID dijagnostike',
     dashedLine: 'Isprekidana linija',
     showMeasure: 'Prikaži meru',
     showEndpoints: 'Prikaži tačke',

@@ -25,6 +25,7 @@ import {
   getVertexPreferredAngles,
   LabelPlacementContext,
 } from './labelPlacement';
+import { computePenStrokeWidth } from './penSettings';
 
 const imageCache = new Map<string, HTMLImageElement>();
 
@@ -392,7 +393,14 @@ function renderSingleBoardObject(
             const p0 = obj.points[i];
             const p1 = obj.points[i + 1];
             const press = ((p0.pressure ?? 0.5) + (p1.pressure ?? 0.5)) / 2;
-            ctx.lineWidth = Math.max(0.8, obj.width * (0.35 + press * 1.35));
+            const tiltBoost = ((p0.tiltBoost ?? 0) + (p1.tiltBoost ?? 0)) / 2;
+            ctx.lineWidth = computePenStrokeWidth(
+              obj.width,
+              press,
+              obj.minWidthRatio,
+              obj.maxWidthRatio,
+              tiltBoost
+            );
             ctx.beginPath();
             ctx.moveTo(p0.x, p0.y);
             ctx.lineTo(p1.x, p1.y);

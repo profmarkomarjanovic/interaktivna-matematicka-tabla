@@ -35,6 +35,7 @@ export interface Vec2 {
 
 export interface StrokePoint extends Vec2 {
   pressure?: number;
+  tiltBoost?: number;
 }
 
 export interface EraseStroke {
@@ -75,6 +76,8 @@ export interface FreehandObj extends BaseBoardObject {
   type: 'freehand';
   points: StrokePoint[];
   isPenPressure?: boolean;
+  minWidthRatio?: number;
+  maxWidthRatio?: number;
 }
 
 export interface SegmentObj extends BaseBoardObject {

@@ -32,6 +32,7 @@ import {
   Shapes,
   SkipBack,
   SkipForward,
+  Sliders,
   Sparkles,
   Square,
   Triangle,
@@ -154,6 +155,15 @@ import { ImageBgRemovalModal } from './tools/ImageBgRemovalModal';
 import { InlineEditorState, InlineTextEditor } from './tools/InlineTextEditor';
 import { InstrumentsOverlay } from './tools/InstrumentsOverlay';
 import { KatexOverlay } from './tools/KatexOverlay';
+import {
+  applyPressureCurve,
+  loadPenTabletSettings,
+  PenBarrelAction,
+  PenTabletSettings,
+  savePenTabletSettings,
+  stabilizePoint,
+} from './board/penSettings';
+import { PenSettingsModal } from './tools/PenSettingsModal';
 import { RadialMenu } from './tools/RadialMenu';
 import { SegmentIcon } from './tools/SegmentIcon';
 import { ShortcutsModal } from './tools/ShortcutsModal';
@@ -274,7 +284,12 @@ export function App() {
   const [snapEnabled, setSnapEnabled] = useState<boolean>(true);
   const [snapGrid, setSnapGrid] = useState<boolean>(true);
   const [snapNodes, setSnapNodes] = useState<boolean>(true);
-  const [palmRejection, setPalmRejection] = useState<boolean>(false);
+  const [palmRejection, setPalmRejection] = useState<boolean>(() => loadPenTabletSettings().palmRejection);
+  const [penSettings, setPenSettings] = useState<PenTabletSettings>(() => loadPenTabletSettings());
+  const [showPenSettings, setShowPenSettings] = useState<boolean>(false);
+  const [isPenHovering, setIsPenHovering] = useState<boolean>(false);
+  const [penHoverScreenPos, setPenHoverScreenPos] = useState<Vec2 | null>(null);
+  const lastPenTimestampRef = useRef<number>(0);
   const [xenxDetected, setXenxDetected] = useState<boolean>(false);
   const [showCoords, setShowCoords] = useState<boolean>(true);
   const [presentationMode, setPresentationMode] = useState<boolean>(false);
@@ -307,6 +322,39 @@ export function App() {
   const handleChangeShortcutSettings = useCallback((next: ShortcutSettings) => {
     setShortcutSettings(next);
     saveShortcutSettings(next);
+    if (
+      next.penButtonAction === 'radial-empty' ||
+      next.penButtonAction === 'radial-always' ||
+      next.penButtonAction === 'pan' ||
+      next.penButtonAction === 'eraser'
+    ) {
+      setPenSettings((prev) => {
+        if (prev.barrelButton1Action === next.penButtonAction) return prev;
+        const updated = { ...prev, barrelButton1Action: next.penButtonAction };
+        savePenTabletSettings(updated);
+        return updated;
+      });
+    }
+  }, []);
+
+  const handleChangePenSettings = useCallback((next: PenTabletSettings) => {
+    setPenSettings(next);
+    savePenTabletSettings(next);
+    setPalmRejection(next.palmRejection);
+    if (
+      next.barrelButton1Action === 'radial-empty' ||
+      next.barrelButton1Action === 'radial-always' ||
+      next.barrelButton1Action === 'pan' ||
+      next.barrelButton1Action === 'eraser'
+    ) {
+      const b1 = next.barrelButton1Action;
+      setShortcutSettings((prev) => {
+        if (prev.penButtonAction === b1) return prev;
+        const updated = { ...prev, penButtonAction: b1 };
+        saveShortcutSettings(updated);
+        return updated;
+      });
+    }
   }, []);
 
   useEffect(() => {
@@ -643,7 +691,7 @@ export function App() {
 
       const action = resolveKeyAction(e, {
         isEditingText: Boolean(inlineEditor),
-        isModalOpen: showAbout || showShortcuts,
+        isModalOpen: showAbout || showShortcuts || showPenSettings,
         hasSelection: selectedIds.length > 0,
         isDrawingPolygon: polygonPts.length > 0,
         activeElementEditable: isEditableElement(document.activeElement),
@@ -1100,9 +1148,21 @@ export function App() {
     setRadialMenu(null);
 
     if (e.pointerType === 'pen') {
+      lastPenTimestampRef.current = Date.now();
       if (!xenxDetected) setXenxDetected(true);
-    } else if (palmRejection && e.pointerType === 'touch') {
-      return;
+      setIsPenHovering(true);
+      setPenHoverScreenPos(getScreenPoint(e));
+    } else {
+      setIsPenHovering(false);
+      if (
+        e.pointerType === 'touch' &&
+        (palmRejection ||
+          penSettings.palmRejection ||
+          (penSettings.smartPalmCooldownMs > 0 &&
+            Date.now() - lastPenTimestampRef.current < penSettings.smartPalmCooldownMs))
+      ) {
+        return;
+      }
     }
 
     const sp = getScreenPoint(e);
@@ -1113,38 +1173,58 @@ export function App() {
       return;
     }
 
-    // Pen barrel button (buttons === 2): configurable between Radial Menu, Pan, and Eraser
-    if (e.pointerType === 'pen' && e.buttons === 2) {
-      if (shortcutSettings.penButtonAction === 'radial-always') {
+    const handlePenBarrelAction = (action: PenBarrelAction): boolean => {
+      if (action === 'none') return false;
+      if (action === 'radial-always') {
         setRadialMenu({ x: e.clientX, y: e.clientY });
-        return;
+        return true;
       }
-      if (shortcutSettings.penButtonAction === 'radial-empty') {
+      if (action === 'radial-empty') {
         if (selectedIds.length > 0) {
           setContextMenu({ x: e.clientX, y: e.clientY });
         } else {
           setRadialMenu({ x: e.clientX, y: e.clientY });
         }
-        return;
+        return true;
       }
-      if (shortcutSettings.penButtonAction === 'eraser') {
+      if (action === 'eraser') {
         const rawWorld = screenToWorld(sp, currentPage.camera);
         setHoverWorld(rawWorld);
         setHasPointerHovered(true);
         isDrawingRef.current = true;
         e.currentTarget.setPointerCapture(e.pointerId);
         startEraseSession(rawWorld);
-        return;
+        return true;
       }
-      // 'pan' falls through to panning below
+      if (action === 'undo') {
+        handleUndo();
+        return true;
+      }
+      if (action === 'select-toggle') {
+        setTool((prev) => (prev === 'select' ? 'pen' : 'select'));
+        return true;
+      }
+      if (action === 'pan') {
+        isPanningRef.current = { startScreen: sp, startCam: currentPage.camera };
+        e.currentTarget.setPointerCapture(e.pointerId);
+        return true;
+      }
+      return false;
+    };
+
+    // Pen barrel button 1 (buttons & 2) and barrel button 2 (buttons & 4 or button === 1)
+    if (e.pointerType === 'pen' && (e.buttons & 2)) {
+      if (handlePenBarrelAction(penSettings.barrelButton1Action)) return;
+    }
+    if (e.pointerType === 'pen' && ((e.buttons & 4) || e.button === 1)) {
+      if (handlePenBarrelAction(penSettings.barrelButton2Action)) return;
     }
 
-    // Panning: Middle mouse, Space+drag, Pan tool, or Pen barrel button (when set to 'pan')
+    // Panning: Middle mouse, Space+drag, or Pan tool
     if (
       e.button === 1 ||
       isSpaceDownRef.current ||
-      tool === 'pan' ||
-      (e.pointerType === 'pen' && e.buttons === 2)
+      tool === 'pan'
     ) {
       isPanningRef.current = { startScreen: sp, startCam: currentPage.camera };
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -1159,7 +1239,9 @@ export function App() {
 
     // Eraser (tool, hold-to-erase key, or hardware pen eraser)
     if (
-      (e.pointerType === 'pen' && (e.buttons & 32 || e.button === 5)) ||
+      (penSettings.hardwareEraserEnabled &&
+        e.pointerType === 'pen' &&
+        (e.buttons & 32 || e.button === 5)) ||
       tool === 'eraser' ||
       isEraseHoldRef.current
     ) {
@@ -1334,8 +1416,24 @@ export function App() {
     e.currentTarget.setPointerCapture(e.pointerId);
 
     if (tool === 'pen') {
-      const pressure = e.pointerType === 'pen' ? e.pressure || 0.5 : undefined;
-      freehandPointsRef.current = [{ x: pt.x, y: pt.y, pressure }];
+      const isPenPressureActive = e.pointerType === 'pen' && penSettings.pressureEnabled;
+      const mappedPressure = isPenPressureActive
+        ? applyPressureCurve(e.pressure || 0.5, penSettings)
+        : undefined;
+      const tiltBoost =
+        isPenPressureActive && penSettings.tiltSensitivity > 0
+          ? Math.min(1, Math.hypot(e.tiltX ?? 0, e.tiltY ?? 0) / 60) *
+            penSettings.tiltSensitivity *
+            0.5
+          : 0;
+      freehandPointsRef.current = [
+        {
+          x: pt.x,
+          y: pt.y,
+          pressure: mappedPressure,
+          ...(tiltBoost > 0 ? { tiltBoost } : {}),
+        },
+      ];
       setDraftObject({
         id: 'draft',
         type: 'freehand',
@@ -1343,7 +1441,13 @@ export function App() {
         color,
         width: lineWidth,
         dashed,
-        isPenPressure: e.pointerType === 'pen',
+        isPenPressure: isPenPressureActive,
+        ...(isPenPressureActive
+          ? {
+              minWidthRatio: penSettings.minWidthRatio,
+              maxWidthRatio: penSettings.maxWidthRatio,
+            }
+          : {}),
       });
     } else if (tool === 'segment' || tool === 'arrow') {
       const kind = tool === 'arrow' ? 'arrow' : segmentDrawKind;
@@ -1471,8 +1575,23 @@ export function App() {
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     lastPointerClientRef.current = { x: e.clientX, y: e.clientY };
-    if (e.pointerType === 'pen' && !xenxDetected) setXenxDetected(true);
-    if (palmRejection && e.pointerType === 'touch') return;
+    if (e.pointerType === 'pen') {
+      lastPenTimestampRef.current = Date.now();
+      if (!xenxDetected) setXenxDetected(true);
+      setIsPenHovering(true);
+      setPenHoverScreenPos(getScreenPoint(e));
+    } else {
+      setIsPenHovering(false);
+      if (
+        e.pointerType === 'touch' &&
+        (palmRejection ||
+          penSettings.palmRejection ||
+          (penSettings.smartPalmCooldownMs > 0 &&
+            Date.now() - lastPenTimestampRef.current < penSettings.smartPalmCooldownMs))
+      ) {
+        return;
+      }
+    }
 
     const sp = getScreenPoint(e);
 
@@ -1649,8 +1768,69 @@ export function App() {
     const origin = drawOriginRef.current;
 
     if (tool === 'pen' && draftObject?.type === 'freehand') {
-      const pressure = e.pointerType === 'pen' ? e.pressure || 0.5 : undefined;
-      freehandPointsRef.current = [...freehandPointsRef.current, { x: pt.x, y: pt.y, pressure }];
+      const native = e.nativeEvent;
+      const coalesced =
+        e.pointerType === 'pen' &&
+        penSettings.useCoalescedEvents &&
+        typeof native.getCoalescedEvents === 'function'
+          ? native.getCoalescedEvents()
+          : null;
+      const eventsToProcess: Array<{
+        clientX: number;
+        clientY: number;
+        pressure: number;
+        tiltX?: number;
+        tiltY?: number;
+      }> =
+        coalesced && coalesced.length > 0
+          ? coalesced
+          : [
+              {
+                clientX: e.clientX,
+                clientY: e.clientY,
+                pressure: e.pressure,
+                tiltX: e.tiltX,
+                tiltY: e.tiltY,
+              },
+            ];
+
+      const canvasRect = canvasRef.current?.getBoundingClientRect();
+      let nextPts = freehandPointsRef.current;
+
+      for (const ev of eventsToProcess) {
+        const spEv: Vec2 = canvasRect
+          ? { x: ev.clientX - canvasRect.left, y: ev.clientY - canvasRect.top }
+          : sp;
+        const worldEv = screenToWorld(spEv, currentPage.camera);
+        const targetPt =
+          eventsToProcess.length === 1 && snapEnabled ? pt : worldEv;
+        const prevPt = nextPts[nextPts.length - 1];
+        const stabilized =
+          prevPt && e.pointerType === 'pen' && penSettings.strokeStabilizer > 0
+            ? stabilizePoint(prevPt, targetPt, penSettings.strokeStabilizer)
+            : targetPt;
+        const isPenPress = e.pointerType === 'pen' && penSettings.pressureEnabled;
+        const mappedPressure = isPenPress
+          ? applyPressureCurve(ev.pressure || 0.5, penSettings)
+          : undefined;
+        const tiltBoost =
+          isPenPress && penSettings.tiltSensitivity > 0
+            ? Math.min(1, Math.hypot(ev.tiltX ?? 0, ev.tiltY ?? 0) / 60) *
+              penSettings.tiltSensitivity *
+              0.5
+            : 0;
+        nextPts = [
+          ...nextPts,
+          {
+            x: stabilized.x,
+            y: stabilized.y,
+            pressure: mappedPressure,
+            ...(tiltBoost > 0 ? { tiltBoost } : {}),
+          },
+        ];
+      }
+
+      freehandPointsRef.current = nextPts;
       setDraftObject({
         ...draftObject,
         points: freehandPointsRef.current,
@@ -2028,13 +2208,15 @@ export function App() {
               <div className="text-[11px] text-slate-500">{t.appSubtitle}</div>
             </div>
             {xenxDetected && (
-              <span
+              <button
+                type="button"
+                onClick={() => setShowPenSettings(true)}
                 title={t.xenxPenHint}
-                className="ml-2 px-2.5 py-1 rounded-full bg-violet-100 text-violet-800 text-[11px] font-semibold flex items-center gap-1"
+                className="ml-2 px-2.5 py-1 rounded-full bg-violet-100 hover:bg-violet-200 text-violet-800 text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 {t.xenxPenMode}
-              </span>
+              </button>
             )}
           </div>
 
@@ -2210,6 +2392,20 @@ export function App() {
             >
               <Shapes className="w-4 h-4" />
               <span className="hidden md:inline">{t.applets}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowPenSettings(true)}
+              title={t.penTabletHint}
+              className={`min-h-[40px] px-2.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition ${
+                showPenSettings
+                  ? 'bg-violet-600 text-white'
+                  : 'bg-violet-50 text-violet-700 hover:bg-violet-100'
+              }`}
+            >
+              <Sliders className="w-4 h-4" />
+              <span className="hidden lg:inline">{t.penTabletSettings}</span>
             </button>
 
             <button
@@ -2976,10 +3172,22 @@ export function App() {
                 <input
                   type="checkbox"
                   checked={palmRejection}
-                  onChange={(e) => setPalmRejection(e.target.checked)}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setPalmRejection(checked);
+                    handleChangePenSettings({ ...penSettings, palmRejection: checked });
+                  }}
                   className="accent-violet-600 w-4 h-4"
                 />
               </label>
+              <button
+                type="button"
+                onClick={() => setShowPenSettings(true)}
+                className="w-full py-1.5 px-2.5 rounded-lg bg-violet-50 hover:bg-violet-100 text-violet-700 font-semibold text-[11px] flex items-center justify-center gap-1.5 transition"
+              >
+                <Sliders className="w-3.5 h-3.5" />
+                {t.penTabletSettings}
+              </button>
               <label className="flex items-center justify-between cursor-pointer">
                 <span className="font-medium text-slate-700">{t.showCoords}</span>
                 <input
@@ -3109,11 +3317,24 @@ export function App() {
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
-            onPointerLeave={() => setHasPointerHovered(false)}
+            onPointerLeave={() => {
+              setHasPointerHovered(false);
+              setIsPenHovering(false);
+            }}
             onDoubleClick={handleDoubleClick}
             onWheel={handleWheel}
             onContextMenu={(e) => {
               e.preventDefault();
+              if (
+                isPenHovering &&
+                (penSettings.barrelButton1Action === 'eraser' ||
+                  penSettings.barrelButton1Action === 'pan' ||
+                  penSettings.barrelButton1Action === 'undo' ||
+                  penSettings.barrelButton1Action === 'select-toggle' ||
+                  penSettings.barrelButton1Action === 'none')
+              ) {
+                return;
+              }
               if (shortcutSettings.penButtonAction === 'eraser') return;
               if (shortcutSettings.penButtonAction === 'radial-always') {
                 setContextMenu(null);
@@ -3136,6 +3357,24 @@ export function App() {
                 : 'cursor-crosshair'
             }`}
           />
+
+          {penSettings.penHoverCursor &&
+            isPenHovering &&
+            penHoverScreenPos &&
+            tool === 'pen' &&
+            !isEraseHold && (
+              <div
+                className="pointer-events-none absolute z-30 rounded-full border border-violet-600/80 shadow-xs"
+                style={{
+                  left: penHoverScreenPos.x,
+                  top: penHoverScreenPos.y,
+                  width: Math.max(8, lineWidth * currentPage.camera.zoom),
+                  height: Math.max(8, lineWidth * currentPage.camera.zoom),
+                  transform: 'translate(-50%, -50%)',
+                  backgroundColor: `${color}22`,
+                }}
+              />
+            )}
 
           {isEraseHold && (
             <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-full bg-slate-900/85 text-white text-[11px] font-semibold shadow-md backdrop-blur-xs flex items-center gap-1.5">
@@ -3857,6 +4096,18 @@ export function App() {
           />
         );
       })()}
+
+      {/* PEN & TABLET MANAGEMENT MODAL */}
+      {showPenSettings && (
+        <PenSettingsModal
+          settings={penSettings}
+          baseLineWidth={lineWidth}
+          penColor={color}
+          penDetected={xenxDetected}
+          onChangeSettings={handleChangePenSettings}
+          onClose={() => setShowPenSettings(false)}
+        />
+      )}
 
       {/* SHORTCUTS CHEAT-SHEET */}
       {showShortcuts && (
