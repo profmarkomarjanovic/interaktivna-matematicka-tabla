@@ -15,6 +15,12 @@ export interface Translations {
   pen: string;
   eraser: string;
   point: string;
+  pointModeLetter: string;
+  pointModeIndexedSeq: string;
+  pointModeIndexedFixed: string;
+  pointBaseLetter: string;
+  pointIndex: string;
+  pointNext: string;
   segment: string;
   ray: string;
   line: string;
@@ -166,6 +172,12 @@ export const translations: Record<ScriptType, Translations> = {
     pen: 'Оловка (Alt+P)',
     eraser: 'Гумица (Alt+E)',
     point: 'Тачка (Alt+D)',
+    pointModeLetter: 'Слова (A, B, C)',
+    pointModeIndexedSeq: 'Са индексом (A₁, A₂)',
+    pointModeIndexedFixed: 'Исти индекс (A₁, B₁)',
+    pointBaseLetter: 'Слово',
+    pointIndex: 'Индекс',
+    pointNext: 'Следећа',
     segment: 'Дуж (Alt+L)',
     ray: 'Полуправа',
     line: 'Права',
@@ -303,6 +315,12 @@ export const translations: Record<ScriptType, Translations> = {
     pen: 'Olovka (Alt+P)',
     eraser: 'Gumica (Alt+E)',
     point: 'Tačka (Alt+D)',
+    pointModeLetter: 'Slova (A, B, C)',
+    pointModeIndexedSeq: 'Sa indeksom (A₁, A₂)',
+    pointModeIndexedFixed: 'Isti indeks (A₁, B₁)',
+    pointBaseLetter: 'Slovo',
+    pointIndex: 'Indeks',
+    pointNext: 'Sledeća',
     segment: 'Duž (Alt+L)',
     ray: 'Poluprava',
     line: 'Prava',

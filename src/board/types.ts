@@ -64,6 +64,7 @@ export interface PointObj extends BaseBoardObject {
   x: number;
   y: number;
   radius?: number;
+  subIndex?: string;
 }
 
 export interface FreehandObj extends BaseBoardObject {

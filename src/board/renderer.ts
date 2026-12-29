@@ -251,6 +251,11 @@ function renderSingleBoardObject(
       if (obj.label) {
         ctx.font = 'bold 15px Inter, sans-serif';
         ctx.fillText(obj.label, obj.x + 8, obj.y - 8);
+        if (obj.subIndex) {
+          const labelWidth = ctx.measureText(obj.label).width;
+          ctx.font = 'bold 10.5px Inter, sans-serif';
+          ctx.fillText(obj.subIndex, obj.x + 8 + labelWidth + 0.5, obj.y - 4);
+        }
       }
     } else if (obj.type === 'segment') {
       const dx = obj.x2 - obj.x1;

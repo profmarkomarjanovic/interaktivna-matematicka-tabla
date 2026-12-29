@@ -70,8 +70,11 @@ export function exportPageToSvg(
         `<circle cx="${obj.x}" cy="${obj.y}" r="${obj.radius ?? 4.5}" fill="${obj.color}" />`
       );
       if (obj.label) {
+        const subPart = obj.subIndex
+          ? `<tspan dy="4" font-size="10.5">${escapeXml(obj.subIndex)}</tspan>`
+          : '';
         parts.push(
-          `<text x="${obj.x + 8}" y="${obj.y - 8}" fill="${obj.color}" font-family="sans-serif" font-size="15" font-weight="bold">${escapeXml(obj.label)}</text>`
+          `<text x="${obj.x + 8}" y="${obj.y - 8}" fill="${obj.color}" font-family="sans-serif" font-size="15" font-weight="bold">${escapeXml(obj.label)}${subPart}</text>`
         );
       }
     } else if (obj.type === 'segment') {

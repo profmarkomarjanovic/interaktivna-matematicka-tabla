@@ -2,7 +2,7 @@ import React from 'react';
 import { Copy, Edit3, Sigma, Trash2, Wand2 } from 'lucide-react';
 import { getSelectionBounds, worldToScreen } from '../board/geometry';
 import { DEFAULT_TEXT_STYLE, TextStyleState } from '../board/textStyles';
-import { BoardObject, Camera, TextObj } from '../board/types';
+import { BoardObject, Camera, PointObj, TextObj } from '../board/types';
 import { Translations } from '../i18n';
 import { TextFormatBar } from './TextFormatBar';
 
@@ -16,6 +16,7 @@ interface FloatingContextBarProps {
   onToggleDashed: () => void;
   onChangeTextStyle?: (patch: Partial<TextStyleState>) => void;
   onEditText?: (obj: TextObj) => void;
+  onUpdatePointLabel?: (id: string, label: string, subIndex?: string) => void;
   onConvertToFormula: () => void;
   onRemoveImageBackground?: () => void;
   onDuplicate: () => void;
@@ -32,6 +33,7 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
   onToggleDashed,
   onChangeTextStyle,
   onEditText,
+  onUpdatePointLabel,
   onConvertToFormula,
   onRemoveImageBackground,
   onDuplicate,
@@ -44,6 +46,10 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
   const topLeft = worldToScreen({ x: bounds.cx, y: bounds.y }, camera);
   const hasInk = selectedObjects.some((o) => o.type === 'freehand');
   const isSingleImage = selectedObjects.length === 1 && selectedObjects[0].type === 'image';
+  const singlePoint =
+    selectedObjects.length === 1 && selectedObjects[0].type === 'point'
+      ? (selectedObjects[0] as PointObj)
+      : null;
   const plainTextObjects = selectedObjects.filter(
     (o): o is TextObj => o.type === 'text' && !o.isKatex
   );
@@ -177,6 +183,43 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
             ---
           </button>
         </>
+      )}
+
+      {/* Point label & subscript editor */}
+      {singlePoint && onUpdatePointLabel && (
+        <div className="flex items-center gap-1 pr-1.5 border-r border-slate-200 text-xs">
+          <input
+            type="text"
+            maxLength={2}
+            value={singlePoint.label ?? ''}
+            onChange={(e) =>
+              onUpdatePointLabel(
+                singlePoint.id,
+                e.target.value.toUpperCase(),
+                singlePoint.subIndex
+              )
+            }
+            placeholder="A"
+            title={t.pointBaseLetter}
+            className="w-8 h-6 px-1 text-center font-bold rounded-md border border-slate-200 bg-slate-50 text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          />
+          <span className="text-slate-400 font-bold">_</span>
+          <input
+            type="text"
+            maxLength={6}
+            value={singlePoint.subIndex ?? ''}
+            onChange={(e) =>
+              onUpdatePointLabel(
+                singlePoint.id,
+                singlePoint.label ?? 'A',
+                e.target.value || undefined
+              )
+            }
+            placeholder="idx"
+            title={t.pointIndex}
+            className="w-10 h-6 px-1 text-center font-semibold rounded-md border border-slate-200 bg-slate-50 text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          />
+        </div>
       )}
 
       {/* Remove Image Background */}

@@ -79,6 +79,14 @@ import {
   zoomAtScreenPoint,
 } from './board/geometry';
 import { eraseFromObjects } from './board/eraser';
+import {
+  DEFAULT_POINT_NAMING_CONFIG,
+  formatPointDisplay,
+  getNextPointLabel,
+  PointNamingConfig,
+  sanitizeBaseLetter,
+  sanitizeSubIndex,
+} from './board/pointLabel';
 import { isEditableElement, resolveKeyAction } from './board/keyboard';
 import {
   getBBoxHandles,
@@ -224,6 +232,9 @@ export function App() {
   const [smoothing, setSmoothing] = useState<boolean>(true);
   const [polygonMode, setPolygonMode] = useState<PolygonMode>('freehand');
   const [polygonSides, setPolygonSides] = useState<number>(5);
+  const [pointNamingConfig, setPointNamingConfig] = useState<PointNamingConfig>(
+    DEFAULT_POINT_NAMING_CONFIG
+  );
 
   // Snapping & Ergonomics
   const [snapEnabled, setSnapEnabled] = useState<boolean>(true);
@@ -313,7 +324,6 @@ export function App() {
   const drawOriginRef = useRef<Vec2>({ x: 0, y: 0 });
   const selectDragRef = useRef<SelectDragState | null>(null);
   const erasingIdsRef = useRef<Set<string>>(new Set());
-  const pointCounterRef = useRef<number>(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Save to localStorage
@@ -1222,18 +1232,19 @@ export function App() {
     }
 
     if (tool === 'point') {
-      const letter = String.fromCharCode(65 + (pointCounterRef.current % 26));
-      pointCounterRef.current += 1;
+      const { label, subIndex } = getNextPointLabel(currentPage.objects, pointNamingConfig);
+      const display = formatPointDisplay(label, subIndex);
       const obj: BoardObject = {
         id: `pt-${Date.now()}`,
         type: 'point',
         x: pt.x,
         y: pt.y,
-        label: letter,
+        label,
+        ...(subIndex ? { subIndex } : {}),
         color,
         width: lineWidth,
       };
-      commitObjects([...currentPage.objects, obj], `${t.point} ${letter}`);
+      commitObjects([...currentPage.objects, obj], `${t.point} ${display}`);
       return;
     }
 
@@ -2187,6 +2198,151 @@ export function App() {
                   )}
                 </div>
               )}
+
+              {/* Point Naming & Index Options when Point tool is active */}
+              {tool === 'point' && (() => {
+                const nextPt = getNextPointLabel(currentPage.objects, pointNamingConfig);
+                const nextDisplay = formatPointDisplay(nextPt.label, nextPt.subIndex);
+                return (
+                  <div className="mt-2.5 p-2.5 rounded-xl bg-blue-50 border border-blue-200 space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-blue-900">{t.pointNext}:</span>
+                      <span className="px-2 py-0.5 rounded-md bg-white border border-blue-200 font-bold text-blue-700">
+                        {nextDisplay}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPointNamingConfig((prev) => ({ ...prev, mode: 'letter' }))
+                        }
+                        className={`py-1 px-2 rounded-lg font-semibold text-left transition ${
+                          pointNamingConfig.mode === 'letter'
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-white text-slate-700 hover:bg-blue-100/60'
+                        }`}
+                      >
+                        {t.pointModeLetter}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPointNamingConfig((prev) => ({ ...prev, mode: 'indexed-seq' }))
+                        }
+                        className={`py-1 px-2 rounded-lg font-semibold text-left transition ${
+                          pointNamingConfig.mode === 'indexed-seq'
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-white text-slate-700 hover:bg-blue-100/60'
+                        }`}
+                      >
+                        {t.pointModeIndexedSeq}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPointNamingConfig((prev) => ({ ...prev, mode: 'indexed-fixed' }))
+                        }
+                        className={`py-1 px-2 rounded-lg font-semibold text-left transition ${
+                          pointNamingConfig.mode === 'indexed-fixed'
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-white text-slate-700 hover:bg-blue-100/60'
+                        }`}
+                      >
+                        {t.pointModeIndexedFixed}
+                      </button>
+                    </div>
+
+                    {pointNamingConfig.mode === 'indexed-seq' && (
+                      <div className="space-y-1.5 pt-1 border-t border-blue-200/70">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-blue-900">{t.pointBaseLetter}:</span>
+                          <input
+                            type="text"
+                            maxLength={2}
+                            value={pointNamingConfig.baseLetter}
+                            onChange={(e) =>
+                              setPointNamingConfig((prev) => ({
+                                ...prev,
+                                baseLetter: e.target.value.toUpperCase(),
+                              }))
+                            }
+                            onBlur={() =>
+                              setPointNamingConfig((prev) => ({
+                                ...prev,
+                                baseLetter: sanitizeBaseLetter(prev.baseLetter),
+                              }))
+                            }
+                            className="w-12 h-6 px-1.5 text-center font-bold rounded-md border border-blue-200 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                          />
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {['A', 'B', 'C', 'M', 'P', 'T'].map((ltr) => (
+                            <button
+                              key={ltr}
+                              type="button"
+                              onClick={() =>
+                                setPointNamingConfig((prev) => ({ ...prev, baseLetter: ltr }))
+                              }
+                              className={`w-6 h-6 rounded-md font-bold transition ${
+                                pointNamingConfig.baseLetter === ltr
+                                  ? 'bg-blue-600 text-white'
+                                  : 'bg-white text-slate-700 border border-blue-200'
+                              }`}
+                            >
+                              {ltr}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {pointNamingConfig.mode === 'indexed-fixed' && (
+                      <div className="space-y-1.5 pt-1 border-t border-blue-200/70">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-blue-900">{t.pointIndex}:</span>
+                          <input
+                            type="text"
+                            maxLength={6}
+                            value={pointNamingConfig.fixedIndex}
+                            onChange={(e) =>
+                              setPointNamingConfig((prev) => ({
+                                ...prev,
+                                fixedIndex: e.target.value,
+                              }))
+                            }
+                            onBlur={() =>
+                              setPointNamingConfig((prev) => ({
+                                ...prev,
+                                fixedIndex: sanitizeSubIndex(prev.fixedIndex) || '1',
+                              }))
+                            }
+                            className="w-14 h-6 px-1.5 text-center font-bold rounded-md border border-blue-200 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                          />
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {['1', '2', '3', '0', "'"].map((idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() =>
+                                setPointNamingConfig((prev) => ({ ...prev, fixedIndex: idx }))
+                              }
+                              className={`w-6 h-6 rounded-md font-bold transition ${
+                                pointNamingConfig.fixedIndex === idx
+                                  ? 'bg-blue-600 text-white'
+                                  : 'bg-white text-slate-700 border border-blue-200'
+                              }`}
+                            >
+                              {idx}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Colors & Stroke */}
@@ -2688,6 +2844,15 @@ export function App() {
                   textAlign: obj.textAlign,
                   backgroundColor: obj.backgroundColor,
                 });
+              }}
+              onUpdatePointLabel={(id, label, subIndex) => {
+                commitObjects(
+                  currentPage.objects.map((o) =>
+                    o.id === id && o.type === 'point'
+                      ? { ...o, label, subIndex: subIndex?.trim() || undefined }
+                      : o
+                  )
+                );
               }}
               onChangeWidth={(w) => {
                 const set = new Set(selectedIds);

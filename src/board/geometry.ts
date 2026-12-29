@@ -10,6 +10,7 @@ import {
   StrokePoint,
   Vec2,
 } from './types';
+import { formatPointDisplay } from './pointLabel';
 
 export function worldToScreen(pt: Vec2, cam: Camera): Vec2 {
   return {
@@ -294,7 +295,11 @@ export function snapPoint(
         const d = dist(worldPt, obj);
         if (d < bestDist) {
           bestDist = d;
-          bestResult = { point: { x: obj.x, y: obj.y }, kind: 'endpoint', label: obj.label };
+          bestResult = {
+            point: { x: obj.x, y: obj.y },
+            kind: 'endpoint',
+            label: formatPointDisplay(obj.label, obj.subIndex),
+          };
         }
       } else if (obj.type === 'segment') {
         const a = { x: obj.x1, y: obj.y1 };
