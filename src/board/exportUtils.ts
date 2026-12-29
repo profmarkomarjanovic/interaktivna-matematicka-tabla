@@ -1,7 +1,7 @@
 import { formatSrNumber } from '../i18n';
 import { getSegmentExtensions } from './geometry';
 import { renderBackground, renderBoardObjects } from './renderer';
-import { BackgroundType, BoardObject, BoardPage, Camera, PX_PER_CM } from './types';
+import { ArrowHeadStyle, BackgroundType, BoardObject, BoardPage, Camera, PX_PER_CM } from './types';
 
 function triggerDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -35,6 +35,56 @@ export function exportPageToPng(
   }, 'image/png');
 }
 
+function svgArrowTip(
+  x: number,
+  y: number,
+  angle: number,
+  size: number,
+  style: ArrowHeadStyle,
+  color: string,
+  width: number
+): string {
+  if (style === 'none') return '';
+  if (style === 'triangle') {
+    const x1 = x - size * Math.cos(angle - Math.PI / 6);
+    const y1 = y - size * Math.sin(angle - Math.PI / 6);
+    const x2 = x - size * Math.cos(angle + Math.PI / 6);
+    const y2 = y - size * Math.sin(angle + Math.PI / 6);
+    return `<polygon points="${x.toFixed(2)},${y.toFixed(2)} ${x1.toFixed(2)},${y1.toFixed(2)} ${x2.toFixed(2)},${y2.toFixed(2)}" fill="${color}" />`;
+  }
+  if (style === 'open') {
+    const x1 = x - size * Math.cos(angle - Math.PI / 6);
+    const y1 = y - size * Math.sin(angle - Math.PI / 6);
+    const x2 = x - size * Math.cos(angle + Math.PI / 6);
+    const y2 = y - size * Math.sin(angle + Math.PI / 6);
+    return `<polyline points="${x1.toFixed(2)},${y1.toFixed(2)} ${x.toFixed(2)},${y.toFixed(2)} ${x2.toFixed(2)},${y2.toFixed(2)}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" />`;
+  }
+  if (style === 'dot') {
+    const r = Math.max(3.5, size * 0.34);
+    return `<circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="${r.toFixed(2)}" fill="${color}" />`;
+  }
+  if (style === 'bar') {
+    const half = size * 0.55;
+    const px = -Math.sin(angle) * half;
+    const py = Math.cos(angle) * half;
+    return `<line x1="${(x - px).toFixed(2)}" y1="${(y - py).toFixed(2)}" x2="${(x + px).toFixed(2)}" y2="${(y + py).toFixed(2)}" stroke="${color}" stroke-width="${width}" stroke-linecap="round" />`;
+  }
+  if (style === 'diamond') {
+    const back = size * 1.15;
+    const mid = back * 0.5;
+    const hw = size * 0.38;
+    const ux = Math.cos(angle);
+    const uy = Math.sin(angle);
+    const nx = -uy;
+    const ny = ux;
+    const p1 = `${(x - ux * mid + nx * hw).toFixed(2)},${(y - uy * mid + ny * hw).toFixed(2)}`;
+    const p2 = `${(x - ux * back).toFixed(2)},${(y - uy * back).toFixed(2)}`;
+    const p3 = `${(x - ux * mid - nx * hw).toFixed(2)},${(y - uy * mid - ny * hw).toFixed(2)}`;
+    return `<polygon points="${x.toFixed(2)},${y.toFixed(2)} ${p1} ${p2} ${p3}" fill="${color}" />`;
+  }
+  return '';
+}
+
 function escapeXml(str: string): string {
   return str
     .replace(/&/g, '&amp;')
@@ -43,13 +93,12 @@ function escapeXml(str: string): string {
     .replace(/"/g, '&quot;');
 }
 
-export function exportPageToSvg(
+export function buildPageSvgString(
   objects: BoardObject[],
   camera: Camera,
   width: number,
-  height: number,
-  filename = 'matematicka-tabla.svg'
-) {
+  height: number
+): string {
   const parts: string[] = [];
   parts.push(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`
@@ -82,6 +131,12 @@ export function exportPageToSvg(
       const dx = obj.x2 - obj.x1;
       const dy = obj.y2 - obj.y1;
       const len = Math.hypot(dx, dy);
+      const angle = Math.atan2(dy, dx);
+      const arrowSize = Math.max(10, obj.width * 3.5);
+      const startArrowStyle: ArrowHeadStyle =
+        obj.kind === 'arrow' ? (obj.startArrow ?? 'none') : 'none';
+      const endArrowStyle: ArrowHeadStyle =
+        obj.kind === 'arrow' ? (obj.endArrow ?? 'triangle') : 'none';
       const { extendStart, extendEnd } = getSegmentExtensions(obj);
       let sx = obj.x1;
       let sy = obj.y1;
@@ -90,21 +145,45 @@ export function exportPageToSvg(
       if (extendStart && len > 0.1) {
         sx = obj.x1 - (dx / len) * 5000;
         sy = obj.y1 - (dy / len) * 5000;
+      } else if (
+        obj.kind === 'arrow' &&
+        (startArrowStyle === 'triangle' || startArrowStyle === 'diamond') &&
+        len > arrowSize * 1.5
+      ) {
+        const trim = arrowSize * 0.45;
+        sx = obj.x1 + (dx / len) * trim;
+        sy = obj.y1 + (dy / len) * trim;
       }
       if (extendEnd && len > 0.1) {
         ex = obj.x1 + (dx / len) * 5000;
         ey = obj.y1 + (dy / len) * 5000;
+      } else if (
+        obj.kind === 'arrow' &&
+        (endArrowStyle === 'triangle' || endArrowStyle === 'diamond') &&
+        len > arrowSize * 1.5
+      ) {
+        const trim = arrowSize * 0.45;
+        ex = obj.x2 - (dx / len) * trim;
+        ey = obj.y2 - (dy / len) * trim;
       }
       parts.push(
         `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="${obj.color}" stroke-width="${obj.width}" stroke-linecap="round"${dash} />`
       );
       if (obj.showEndpoints) {
         const dotR = Math.max(3.5, obj.width * 1.35);
-        if (!extendStart) {
+        if (!extendStart && startArrowStyle === 'none') {
           parts.push(`<circle cx="${obj.x1}" cy="${obj.y1}" r="${dotR}" fill="${obj.color}" />`);
         }
-        if (!extendEnd && obj.kind !== 'arrow') {
+        if (!extendEnd && endArrowStyle === 'none') {
           parts.push(`<circle cx="${obj.x2}" cy="${obj.y2}" r="${dotR}" fill="${obj.color}" />`);
+        }
+      }
+      if (obj.kind === 'arrow' && len > 1) {
+        if (startArrowStyle !== 'none') {
+          parts.push(svgArrowTip(obj.x1, obj.y1, angle + Math.PI, arrowSize, startArrowStyle, obj.color, obj.width));
+        }
+        if (endArrowStyle !== 'none') {
+          parts.push(svgArrowTip(obj.x2, obj.y2, angle, arrowSize, endArrowStyle, obj.color, obj.width));
         }
       }
       if (obj.showLength) {
@@ -113,6 +192,27 @@ export function exportPageToSvg(
         const my = (obj.y1 + obj.y2) / 2 - 12;
         parts.push(
           `<text x="${mx}" y="${my}" fill="${obj.color}" font-family="sans-serif" font-size="13" text-anchor="middle">${cmVal} cm</text>`
+        );
+      }
+      if (obj.kind === 'arrow' && obj.showVectorLabel && obj.vectorLabel && len > 1) {
+        const mx = (obj.x1 + obj.x2) / 2;
+        const my = (obj.y1 + obj.y2) / 2;
+        const nx = -dy / len;
+        const ny = dx / len;
+        const side = obj.showLength ? -1 : ny <= 0 ? 1 : -1;
+        const lx = mx + nx * 20 * side;
+        const ly = my + ny * 20 * side;
+        const base = escapeXml(obj.vectorLabel.trim());
+        const sub = obj.vectorSubIndex ? `<tspan dy="4" font-size="11" font-style="normal">${escapeXml(obj.vectorSubIndex.trim())}</tspan>` : '';
+        const approxW = Math.max(10, obj.vectorLabel.trim().length * 9.5);
+        parts.push(
+          `<text x="${lx.toFixed(2)}" y="${ly.toFixed(2)}" fill="${obj.color}" font-family="serif" font-style="italic" font-weight="bold" font-size="16" text-anchor="middle" dominant-baseline="central">${base}${sub}</text>`
+        );
+        const ax1 = lx - approxW / 2 - 1;
+        const ax2 = lx + approxW / 2 + 2;
+        const ay = ly - 11.5;
+        parts.push(
+          `<path d="M ${ax1.toFixed(2)} ${ay.toFixed(2)} L ${ax2.toFixed(2)} ${ay.toFixed(2)} M ${(ax2 - 3.5).toFixed(2)} ${(ay - 2.6).toFixed(2)} L ${ax2.toFixed(2)} ${ay.toFixed(2)} L ${(ax2 - 3.5).toFixed(2)} ${(ay + 2.6).toFixed(2)}" fill="none" stroke="${obj.color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />`
         );
       }
     } else if (obj.type === 'polyline' && obj.points.length >= 2) {
@@ -161,7 +261,18 @@ export function exportPageToSvg(
   }
 
   parts.push(`</g></svg>`);
-  const blob = new Blob([parts.join('\n')], { type: 'image/svg+xml;charset=utf-8' });
+  return parts.join('\n');
+}
+
+export function exportPageToSvg(
+  objects: BoardObject[],
+  camera: Camera,
+  width: number,
+  height: number,
+  filename = 'matematicka-tabla.svg'
+) {
+  const svg = buildPageSvgString(objects, camera, width, height);
+  const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
   triggerDownload(blob, filename);
 }
 

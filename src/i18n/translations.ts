@@ -25,6 +25,19 @@ export interface Translations {
   ray: string;
   line: string;
   arrow: string;
+  arrowStart: string;
+  arrowEnd: string;
+  arrowSwap: string;
+  arrowStyleNone: string;
+  arrowStyleTriangle: string;
+  arrowStyleOpen: string;
+  arrowStyleDot: string;
+  arrowStyleBar: string;
+  arrowStyleDiamond: string;
+  vectorLabelToggle: string;
+  vectorNext: string;
+  vectorName: string;
+  vectorIndex: string;
   angleTool: string;
   circle: string;
   ellipse: string;
@@ -188,6 +201,19 @@ export const translations: Record<ScriptType, Translations> = {
     ray: 'Полуправа',
     line: 'Права',
     arrow: 'Стрелица (Alt+A)',
+    arrowStart: 'Почетна',
+    arrowEnd: 'Крајња',
+    arrowSwap: 'Замени смер',
+    arrowStyleNone: 'Без врха',
+    arrowStyleTriangle: 'Пуна стрелица',
+    arrowStyleOpen: 'Отворена стрелица',
+    arrowStyleDot: 'Тачка',
+    arrowStyleBar: 'Цртица',
+    arrowStyleDiamond: 'Ромб',
+    vectorLabelToggle: 'Ознака вектора',
+    vectorNext: 'Следећи',
+    vectorName: 'Ознака вектора',
+    vectorIndex: 'Индекс вектора',
     angleTool: 'Угао / Лук',
     circle: 'Кружница (Alt+C)',
     ellipse: 'Елипса',
@@ -337,6 +363,19 @@ export const translations: Record<ScriptType, Translations> = {
     ray: 'Poluprava',
     line: 'Prava',
     arrow: 'Strelica (Alt+A)',
+    arrowStart: 'Početna',
+    arrowEnd: 'Krajnja',
+    arrowSwap: 'Zameni smer',
+    arrowStyleNone: 'Bez vrha',
+    arrowStyleTriangle: 'Puna strelica',
+    arrowStyleOpen: 'Otvorena strelica',
+    arrowStyleDot: 'Tačka',
+    arrowStyleBar: 'Crtica',
+    arrowStyleDiamond: 'Romb',
+    vectorLabelToggle: 'Oznaka vektora',
+    vectorNext: 'Sledeći',
+    vectorName: 'Oznaka vektora',
+    vectorIndex: 'Indeks vektora',
     angleTool: 'Ugao / Luk',
     circle: 'Kružnica (Alt+C)',
     ellipse: 'Elipsa',

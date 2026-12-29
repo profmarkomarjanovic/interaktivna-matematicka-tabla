@@ -7,12 +7,14 @@ import {
   getSelectionBounds,
 } from './geometry';
 import {
+  ArrowHeadStyle,
   BBox,
   BackgroundType,
   BoardObject,
   Camera,
   PX_PER_CM,
   PX_PER_MM,
+  SegmentObj,
   SnapResult,
   Vec2,
 } from './types';
@@ -177,6 +179,114 @@ function drawArrowHead(
   ctx.fill();
 }
 
+function drawArrowTip(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  size: number,
+  style: ArrowHeadStyle
+) {
+  if (style === 'none') return;
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (style === 'triangle') {
+    drawArrowHead(ctx, x, y, angle, size);
+  } else if (style === 'open') {
+    ctx.beginPath();
+    ctx.moveTo(x - size * Math.cos(angle - Math.PI / 6), y - size * Math.sin(angle - Math.PI / 6));
+    ctx.lineTo(x, y);
+    ctx.lineTo(x - size * Math.cos(angle + Math.PI / 6), y - size * Math.sin(angle + Math.PI / 6));
+    ctx.stroke();
+  } else if (style === 'dot') {
+    const r = Math.max(3.5, size * 0.34);
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (style === 'bar') {
+    const half = size * 0.55;
+    const px = -Math.sin(angle) * half;
+    const py = Math.cos(angle) * half;
+    ctx.beginPath();
+    ctx.moveTo(x - px, y - py);
+    ctx.lineTo(x + px, y + py);
+    ctx.stroke();
+  } else if (style === 'diamond') {
+    const back = size * 1.15;
+    const mid = back * 0.5;
+    const hw = size * 0.38;
+    const ux = Math.cos(angle);
+    const uy = Math.sin(angle);
+    const nx = -uy;
+    const ny = ux;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - ux * mid + nx * hw, y - uy * mid + ny * hw);
+    ctx.lineTo(x - ux * back, y - uy * back);
+    ctx.lineTo(x - ux * mid - nx * hw, y - uy * mid - ny * hw);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawVectorNotation(
+  ctx: CanvasRenderingContext2D,
+  obj: SegmentObj,
+  lx: number,
+  ly: number
+) {
+  const base = (obj.vectorLabel ?? '').trim();
+  if (!base) return;
+  const sub = (obj.vectorSubIndex ?? '').trim();
+
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.fillStyle = obj.color;
+  ctx.strokeStyle = obj.color;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+
+  ctx.font = 'italic bold 16px Inter, Georgia, serif';
+  const baseW = ctx.measureText(base).width;
+
+  let subW = 0;
+  if (sub) {
+    ctx.font = 'bold 11px Inter, sans-serif';
+    subW = ctx.measureText(sub).width + 1;
+  }
+
+  const totalW = baseW + subW;
+  const startX = lx - totalW / 2;
+
+  ctx.font = 'italic bold 16px Inter, Georgia, serif';
+  ctx.fillText(base, startX, ly);
+
+  if (sub) {
+    ctx.font = 'bold 11px Inter, sans-serif';
+    ctx.fillText(sub, startX + baseW + 1, ly + 4.5);
+  }
+
+  // Vector arrow (→) directly above the base letter(s)
+  const arrowY = ly - 11.5;
+  const ax1 = startX - 1;
+  const ax2 = startX + baseW + 2.5;
+  ctx.lineWidth = 1.5;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(ax1, arrowY);
+  ctx.lineTo(ax2, arrowY);
+  ctx.moveTo(ax2 - 3.5, arrowY - 2.6);
+  ctx.lineTo(ax2, arrowY);
+  ctx.lineTo(ax2 - 3.5, arrowY + 2.6);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
 function applyStrokeStyle(ctx: CanvasRenderingContext2D, obj: BoardObject) {
   const style = obj.strokeStyle ?? (obj.dashed ? 'dashed' : 'solid');
   if (style === 'dashed') {
@@ -269,6 +379,12 @@ function renderSingleBoardObject(
       const len = Math.hypot(dx, dy);
       const angle = Math.atan2(dy, dx);
 
+      const arrowSize = Math.max(10 / cam.zoom, obj.width * 3.5);
+      const startArrowStyle: ArrowHeadStyle =
+        obj.kind === 'arrow' ? (obj.startArrow ?? 'none') : 'none';
+      const endArrowStyle: ArrowHeadStyle =
+        obj.kind === 'arrow' ? (obj.endArrow ?? 'triangle') : 'none';
+
       let sx = obj.x1;
       let sy = obj.y1;
       let ex = obj.x2;
@@ -278,10 +394,26 @@ function renderSingleBoardObject(
       if (extendStart && len > 0.1) {
         sx = obj.x1 - (dx / len) * 5000;
         sy = obj.y1 - (dy / len) * 5000;
+      } else if (
+        obj.kind === 'arrow' &&
+        (startArrowStyle === 'triangle' || startArrowStyle === 'diamond') &&
+        len > arrowSize * 1.5
+      ) {
+        const trim = arrowSize * 0.45;
+        sx = obj.x1 + (dx / len) * trim;
+        sy = obj.y1 + (dy / len) * trim;
       }
       if (extendEnd && len > 0.1) {
         ex = obj.x1 + (dx / len) * 5000;
         ey = obj.y1 + (dy / len) * 5000;
+      } else if (
+        obj.kind === 'arrow' &&
+        (endArrowStyle === 'triangle' || endArrowStyle === 'diamond') &&
+        len > arrowSize * 1.5
+      ) {
+        const trim = arrowSize * 0.45;
+        ex = obj.x2 - (dx / len) * trim;
+        ey = obj.y2 - (dy / len) * trim;
       }
 
       ctx.beginPath();
@@ -293,12 +425,12 @@ function renderSingleBoardObject(
         const dotR = Math.max(3.5, obj.width * 1.35);
         ctx.save();
         ctx.fillStyle = obj.color;
-        if (!extendStart) {
+        if (!extendStart && startArrowStyle === 'none') {
           ctx.beginPath();
           ctx.arc(obj.x1, obj.y1, dotR, 0, Math.PI * 2);
           ctx.fill();
         }
-        if (!extendEnd && obj.kind !== 'arrow') {
+        if (!extendEnd && endArrowStyle === 'none') {
           ctx.beginPath();
           ctx.arc(obj.x2, obj.y2, dotR, 0, Math.PI * 2);
           ctx.fill();
@@ -307,9 +439,12 @@ function renderSingleBoardObject(
       }
 
       if (obj.kind === 'arrow' && len > 1) {
-        ctx.setLineDash([]);
-        const arrowSize = Math.max(10 / cam.zoom, obj.width * 3.5);
-        drawArrowHead(ctx, obj.x2, obj.y2, angle, arrowSize);
+        if (startArrowStyle !== 'none') {
+          drawArrowTip(ctx, obj.x1, obj.y1, angle + Math.PI, arrowSize, startArrowStyle);
+        }
+        if (endArrowStyle !== 'none') {
+          drawArrowTip(ctx, obj.x2, obj.y2, angle, arrowSize, endArrowStyle);
+        }
       }
 
       if (obj.tickMarks && obj.tickMarks > 0 && len > 10) {
@@ -342,6 +477,16 @@ function renderSingleBoardObject(
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(`${cmVal} cm`, mx + nx * 16, my + ny * 16);
+      }
+
+      if (obj.kind === 'arrow' && obj.showVectorLabel && obj.vectorLabel && len > 1) {
+        const mx = (obj.x1 + obj.x2) / 2;
+        const my = (obj.y1 + obj.y2) / 2;
+        const nx = -dy / len;
+        const ny = dx / len;
+        // Place vector notation on the opposite normal side of showLength (or above when ny < 0)
+        const side = obj.showLength ? -1 : ny <= 0 ? 1 : -1;
+        drawVectorNotation(ctx, obj, mx + nx * 20 * side, my + ny * 20 * side);
       }
     } else if (obj.type === 'circle') {
       ctx.beginPath();

@@ -1,9 +1,18 @@
-import React from 'react';
-import { Copy, Edit3, Link2, Scissors, Sigma, Trash2, Wand2 } from 'lucide-react';
+import React, { useState } from 'react';
+import { ArrowLeftRight, Copy, Edit3, Link2, Scissors, Sigma, Trash2, Wand2 } from 'lucide-react';
 import { getSegmentExtensions, getSelectionBounds, worldToScreen } from '../board/geometry';
 import { DEFAULT_TEXT_STYLE, TextStyleState } from '../board/textStyles';
-import { BoardObject, Camera, PointObj, PolylineObj, SegmentObj, TextObj } from '../board/types';
+import {
+  ArrowHeadStyle,
+  BoardObject,
+  Camera,
+  PointObj,
+  PolylineObj,
+  SegmentObj,
+  TextObj,
+} from '../board/types';
 import { Translations } from '../i18n';
+import { ARROW_HEAD_STYLES, ArrowHeadIcon } from './ArrowHeadIcon';
 import { SegmentIcon } from './SegmentIcon';
 import { TextFormatBar } from './TextFormatBar';
 
@@ -24,6 +33,10 @@ interface FloatingContextBarProps {
   onChangeTextStyle?: (patch: Partial<TextStyleState>) => void;
   onEditText?: (obj: TextObj) => void;
   onUpdatePointLabel?: (id: string, label: string, subIndex?: string) => void;
+  onUpdateArrow?: (
+    patch: Partial<Pick<SegmentObj, 'startArrow' | 'endArrow' | 'showVectorLabel' | 'vectorLabel' | 'vectorSubIndex'>>
+  ) => void;
+  onSwapArrowDirection?: () => void;
   onConvertToFormula: () => void;
   onRemoveImageBackground?: () => void;
   onDuplicate: () => void;
@@ -47,11 +60,14 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
   onChangeTextStyle,
   onEditText,
   onUpdatePointLabel,
+  onUpdateArrow,
+  onSwapArrowDirection,
   onConvertToFormula,
   onRemoveImageBackground,
   onDuplicate,
   onDelete,
 }) => {
+  const [arrowPicker, setArrowPicker] = useState<'start' | 'end' | null>(null);
   if (selectedObjects.length === 0) return null;
   const bounds = getSelectionBounds(selectedObjects);
   if (!bounds) return null;
@@ -63,6 +79,12 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
     selectedObjects.length === 1 && selectedObjects[0].type === 'point'
       ? (selectedObjects[0] as PointObj)
       : null;
+  const arrowObjects = selectedObjects.filter(
+    (o): o is SegmentObj => o.type === 'segment' && o.kind === 'arrow'
+  );
+  const isArrowSelection =
+    arrowObjects.length > 0 && arrowObjects.length === selectedObjects.length;
+  const singleArrow = arrowObjects.length === 1 ? arrowObjects[0] : null;
   const singleLinear =
     selectedObjects.length === 1 &&
     ((selectedObjects[0].type === 'segment' && selectedObjects[0].kind !== 'arrow') ||
@@ -308,6 +330,145 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
               <span>{t.splitSegments}</span>
             </button>
           )}
+
+          {/* Arrow / Vector controls */}
+          {isArrowSelection && onUpdateArrow && (() => {
+            const refArrow = arrowObjects[0];
+            const curStart: ArrowHeadStyle = refArrow.startArrow ?? 'none';
+            const curEnd: ArrowHeadStyle = refArrow.endArrow ?? 'triangle';
+            const styleNames: Record<ArrowHeadStyle, string> = {
+              none: t.arrowStyleNone,
+              triangle: t.arrowStyleTriangle,
+              open: t.arrowStyleOpen,
+              dot: t.arrowStyleDot,
+              bar: t.arrowStyleBar,
+              diamond: t.arrowStyleDiamond,
+            };
+            return (
+              <div className="relative flex items-center gap-1 pl-1.5 border-l border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setArrowPicker((p) => (p === 'start' ? null : 'start'))}
+                  title={`${t.arrowStart}: ${styleNames[curStart]}`}
+                  className={`px-1.5 py-1 rounded-lg flex items-center gap-1 text-[11px] font-semibold transition ${
+                    arrowPicker === 'start'
+                      ? 'bg-blue-100 text-blue-700'
+                      : 'hover:bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  <ArrowHeadIcon style={curStart} direction="left" className="w-5 h-3.5" />
+                </button>
+                {onSwapArrowDirection && (
+                  <button
+                    type="button"
+                    onClick={onSwapArrowDirection}
+                    title={t.arrowSwap}
+                    className="p-1 rounded-lg hover:bg-slate-100 text-slate-600 transition"
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setArrowPicker((p) => (p === 'end' ? null : 'end'))}
+                  title={`${t.arrowEnd}: ${styleNames[curEnd]}`}
+                  className={`px-1.5 py-1 rounded-lg flex items-center gap-1 text-[11px] font-semibold transition ${
+                    arrowPicker === 'end'
+                      ? 'bg-blue-100 text-blue-700'
+                      : 'hover:bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  <ArrowHeadIcon style={curEnd} direction="right" className="w-5 h-3.5" />
+                </button>
+
+                {/* Vector notation toggle */}
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateArrow({
+                      showVectorLabel: !refArrow.showVectorLabel,
+                      vectorLabel: refArrow.vectorLabel || 'a',
+                    })
+                  }
+                  title={t.vectorLabelToggle}
+                  className={`px-1.5 py-1 rounded-lg text-xs font-serif italic font-bold transition ${
+                    refArrow.showVectorLabel
+                      ? 'bg-blue-100 text-blue-700'
+                      : 'hover:bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  v&#x20D7;
+                </button>
+
+                {/* Vector label & subscript editor for single selected arrow */}
+                {singleArrow && singleArrow.showVectorLabel && (
+                  <div className="flex items-center gap-0.5 pl-1 border-l border-slate-200 text-xs">
+                    <input
+                      type="text"
+                      maxLength={4}
+                      value={singleArrow.vectorLabel ?? ''}
+                      onChange={(e) =>
+                        onUpdateArrow({ vectorLabel: e.target.value })
+                      }
+                      placeholder="a"
+                      title={t.vectorName}
+                      className="w-9 h-6 px-1 text-center font-serif italic font-bold rounded-md border border-slate-200 bg-slate-50 text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    />
+                    <span className="text-slate-400 font-bold">_</span>
+                    <input
+                      type="text"
+                      maxLength={6}
+                      value={singleArrow.vectorSubIndex ?? ''}
+                      onChange={(e) =>
+                        onUpdateArrow({ vectorSubIndex: e.target.value || undefined })
+                      }
+                      placeholder="idx"
+                      title={t.vectorIndex}
+                      className="w-9 h-6 px-1 text-center font-semibold rounded-md border border-slate-200 bg-slate-50 text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    />
+                  </div>
+                )}
+
+                {/* Start / End arrowhead style popover */}
+                {arrowPicker && (
+                  <div className="absolute left-0 top-full mt-1.5 p-1.5 rounded-xl bg-white border border-slate-200 shadow-xl flex items-center gap-1 z-40">
+                    <span className="text-[10px] font-bold uppercase text-slate-400 px-1">
+                      {arrowPicker === 'start' ? t.arrowStart : t.arrowEnd}
+                    </span>
+                    {ARROW_HEAD_STYLES.map((st) => {
+                      const active = (arrowPicker === 'start' ? curStart : curEnd) === st;
+                      return (
+                        <button
+                          key={st}
+                          type="button"
+                          title={styleNames[st]}
+                          onClick={() => {
+                            if (arrowPicker === 'start') {
+                              onUpdateArrow({ startArrow: st });
+                            } else {
+                              onUpdateArrow({ endArrow: st });
+                            }
+                            setArrowPicker(null);
+                          }}
+                          className={`px-1.5 py-1 rounded-lg transition ${
+                            active
+                              ? 'bg-blue-600 text-white'
+                              : 'bg-slate-50 text-slate-700 hover:bg-blue-100'
+                          }`}
+                        >
+                          <ArrowHeadIcon
+                            style={st}
+                            direction={arrowPicker === 'start' ? 'left' : 'right'}
+                            className="w-5 h-3.5"
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </>
       )}
 

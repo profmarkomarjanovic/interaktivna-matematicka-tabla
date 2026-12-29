@@ -92,6 +92,15 @@ import {
   sanitizeBaseLetter,
   sanitizeSubIndex,
 } from './board/pointLabel';
+import {
+  DEFAULT_VECTOR_NAMING_CONFIG,
+  formatVectorDisplay,
+  getNextVectorLabel,
+  sanitizeVectorLabel,
+  sanitizeVectorSubIndex,
+  VectorNamingConfig,
+} from './board/vectorLabel';
+import { ARROW_HEAD_STYLES, ArrowHeadIcon } from './tools/ArrowHeadIcon';
 import { isEditableElement, resolveKeyAction } from './board/keyboard';
 import {
   getBBoxHandles,
@@ -103,6 +112,7 @@ import {
   renderSnapIndicator,
 } from './board/renderer';
 import {
+  ArrowHeadStyle,
   BBox,
   BackgroundType,
   BoardObject,
@@ -244,6 +254,12 @@ export function App() {
   const [showMeasure, setShowMeasure] = useState<boolean>(true);
   const [showSegmentEndpoints, setShowSegmentEndpoints] = useState<boolean>(true);
   const [segmentDrawKind, setSegmentDrawKind] = useState<'segment' | 'ray' | 'line'>('segment');
+  const [arrowStartHead, setArrowStartHead] = useState<ArrowHeadStyle>('none');
+  const [arrowEndHead, setArrowEndHead] = useState<ArrowHeadStyle>('triangle');
+  const [arrowShowVectorLabel, setArrowShowVectorLabel] = useState<boolean>(true);
+  const [vectorNamingConfig, setVectorNamingConfig] = useState<VectorNamingConfig>(
+    DEFAULT_VECTOR_NAMING_CONFIG
+  );
   const [tickMarks, setTickMarks] = useState<0 | 1 | 2 | 3>(0);
   const [smoothing, setSmoothing] = useState<boolean>(true);
   const [polygonMode, setPolygonMode] = useState<PolygonMode>('freehand');
@@ -1324,6 +1340,10 @@ export function App() {
       });
     } else if (tool === 'segment' || tool === 'arrow') {
       const kind = tool === 'arrow' ? 'arrow' : segmentDrawKind;
+      const nextVec =
+        kind === 'arrow' && arrowShowVectorLabel
+          ? getNextVectorLabel(currentPage.objects, vectorNamingConfig)
+          : null;
       setDraftObject({
         id: 'draft',
         type: 'segment',
@@ -1340,6 +1360,15 @@ export function App() {
         extendStart: kind === 'line',
         extendEnd: kind === 'ray' || kind === 'line',
         tickMarks,
+        ...(kind === 'arrow'
+          ? {
+              startArrow: arrowStartHead,
+              endArrow: arrowEndHead,
+              showVectorLabel: arrowShowVectorLabel,
+              vectorLabel: nextVec?.label,
+              vectorSubIndex: nextVec?.subIndex,
+            }
+          : {}),
       });
     } else if (tool === 'circle') {
       setDraftObject({
@@ -2264,6 +2293,201 @@ export function App() {
                 </div>
               )}
 
+              {/* Arrow & Vector Options when Arrow tool is active */}
+              {tool === 'arrow' && (() => {
+                const nextVec = getNextVectorLabel(currentPage.objects, vectorNamingConfig);
+                const nextVecDisplay = formatVectorDisplay(nextVec.label, nextVec.subIndex);
+                const styleNames: Record<ArrowHeadStyle, string> = {
+                  none: t.arrowStyleNone,
+                  triangle: t.arrowStyleTriangle,
+                  open: t.arrowStyleOpen,
+                  dot: t.arrowStyleDot,
+                  bar: t.arrowStyleBar,
+                  diamond: t.arrowStyleDiamond,
+                };
+                return (
+                  <div className="mt-2.5 p-2.5 rounded-xl bg-blue-50 border border-blue-200 space-y-2 text-xs">
+                    {/* Start arrowhead */}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-blue-900">{t.arrowStart}:</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const prevStart = arrowStartHead;
+                            setArrowStartHead(arrowEndHead);
+                            setArrowEndHead(prevStart);
+                          }}
+                          title={t.arrowSwap}
+                          className="px-1.5 py-0.5 rounded-md bg-white border border-blue-200 text-blue-700 hover:bg-blue-100 text-[10px] font-bold transition"
+                        >
+                          ⇄ {t.arrowSwap}
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-6 gap-1">
+                        {ARROW_HEAD_STYLES.map((st) => (
+                          <button
+                            key={`start-${st}`}
+                            type="button"
+                            title={`${t.arrowStart}: ${styleNames[st]}`}
+                            onClick={() => setArrowStartHead(st)}
+                            className={`h-7 rounded-lg flex items-center justify-center transition ${
+                              arrowStartHead === st
+                                ? 'bg-blue-600 text-white'
+                                : 'bg-white text-slate-700 hover:bg-blue-100'
+                            }`}
+                          >
+                            <ArrowHeadIcon style={st} direction="left" className="w-5 h-3.5" />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* End arrowhead */}
+                    <div className="space-y-1">
+                      <span className="font-semibold text-blue-900 block">{t.arrowEnd}:</span>
+                      <div className="grid grid-cols-6 gap-1">
+                        {ARROW_HEAD_STYLES.map((st) => (
+                          <button
+                            key={`end-${st}`}
+                            type="button"
+                            title={`${t.arrowEnd}: ${styleNames[st]}`}
+                            onClick={() => setArrowEndHead(st)}
+                            className={`h-7 rounded-lg flex items-center justify-center transition ${
+                              arrowEndHead === st
+                                ? 'bg-blue-600 text-white'
+                                : 'bg-white text-slate-700 hover:bg-blue-100'
+                            }`}
+                          >
+                            <ArrowHeadIcon style={st} direction="right" className="w-5 h-3.5" />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Vector notation toggle & naming */}
+                    <div className="pt-1.5 border-t border-blue-200/70 space-y-1.5">
+                      <div className="flex items-center justify-between gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setArrowShowVectorLabel((v) => !v)}
+                          className={`flex-1 py-1 px-2 rounded-lg font-semibold flex items-center justify-between transition ${
+                            arrowShowVectorLabel
+                              ? 'bg-blue-600 text-white'
+                              : 'bg-white text-slate-700 hover:bg-blue-100/60'
+                          }`}
+                        >
+                          <span>{t.vectorLabelToggle}</span>
+                          <span className="font-serif italic font-bold">v&#x20D7;</span>
+                        </button>
+                        {arrowShowVectorLabel && (
+                          <span
+                            title={t.vectorNext}
+                            className="px-2 py-1 rounded-lg bg-white border border-blue-200 font-serif italic font-bold text-blue-700"
+                          >
+                            {nextVecDisplay}&#x20D7;
+                          </span>
+                        )}
+                      </div>
+
+                      {arrowShowVectorLabel && (
+                        <div className="space-y-1.5">
+                          <div className="grid grid-cols-3 gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setVectorNamingConfig((prev) => ({ ...prev, mode: 'letter' }))
+                              }
+                              className={`py-1 px-1 rounded-lg font-semibold text-[10px] transition ${
+                                vectorNamingConfig.mode === 'letter'
+                                  ? 'bg-blue-600 text-white'
+                                  : 'bg-white text-slate-700 hover:bg-blue-100/60'
+                              }`}
+                            >
+                              a, b, c
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setVectorNamingConfig((prev) => ({ ...prev, mode: 'indexed-seq' }))
+                              }
+                              className={`py-1 px-1 rounded-lg font-semibold text-[10px] transition ${
+                                vectorNamingConfig.mode === 'indexed-seq'
+                                  ? 'bg-blue-600 text-white'
+                                  : 'bg-white text-slate-700 hover:bg-blue-100/60'
+                              }`}
+                            >
+                              a₁, a₂…
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setVectorNamingConfig((prev) => ({ ...prev, mode: 'indexed-fixed' }))
+                              }
+                              className={`py-1 px-1 rounded-lg font-semibold text-[10px] transition ${
+                                vectorNamingConfig.mode === 'indexed-fixed'
+                                  ? 'bg-blue-600 text-white'
+                                  : 'bg-white text-slate-700 hover:bg-blue-100/60'
+                              }`}
+                            >
+                              a₁, b₁…
+                            </button>
+                          </div>
+
+                          {vectorNamingConfig.mode === 'indexed-seq' && (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-blue-900">{t.pointBaseLetter}:</span>
+                              <input
+                                type="text"
+                                maxLength={4}
+                                value={vectorNamingConfig.baseLetter}
+                                onChange={(e) =>
+                                  setVectorNamingConfig((prev) => ({
+                                    ...prev,
+                                    baseLetter: e.target.value,
+                                  }))
+                                }
+                                onBlur={() =>
+                                  setVectorNamingConfig((prev) => ({
+                                    ...prev,
+                                    baseLetter: sanitizeVectorLabel(prev.baseLetter),
+                                  }))
+                                }
+                                className="w-12 h-6 px-1.5 text-center font-serif italic font-bold rounded-md border border-blue-200 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                              />
+                            </div>
+                          )}
+
+                          {vectorNamingConfig.mode === 'indexed-fixed' && (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-blue-900">{t.pointIndex}:</span>
+                              <input
+                                type="text"
+                                maxLength={6}
+                                value={vectorNamingConfig.fixedIndex}
+                                onChange={(e) =>
+                                  setVectorNamingConfig((prev) => ({
+                                    ...prev,
+                                    fixedIndex: e.target.value,
+                                  }))
+                                }
+                                onBlur={() =>
+                                  setVectorNamingConfig((prev) => ({
+                                    ...prev,
+                                    fixedIndex: sanitizeVectorSubIndex(prev.fixedIndex) || '1',
+                                  }))
+                                }
+                                className="w-12 h-6 px-1.5 text-center font-bold rounded-md border border-blue-200 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Polygon Mode Quick-Pick when Polygon tool is active */}
               {tool === 'polygon' && (
                 <div className="mt-2.5 p-2 rounded-xl bg-blue-50 border border-blue-200 space-y-2 text-xs">
@@ -2981,6 +3205,32 @@ export function App() {
                   currentPage.objects.map((o) =>
                     o.id === id && o.type === 'point'
                       ? { ...o, label, subIndex: subIndex?.trim() || undefined }
+                      : o
+                  )
+                );
+              }}
+              onUpdateArrow={(patch) => {
+                const set = new Set(selectedIds);
+                commitObjects(
+                  currentPage.objects.map((o) =>
+                    set.has(o.id) && o.type === 'segment' && o.kind === 'arrow'
+                      ? { ...o, ...patch }
+                      : o
+                  )
+                );
+              }}
+              onSwapArrowDirection={() => {
+                const set = new Set(selectedIds);
+                commitObjects(
+                  currentPage.objects.map((o) =>
+                    set.has(o.id) && o.type === 'segment' && o.kind === 'arrow'
+                      ? {
+                          ...o,
+                          x1: o.x2,
+                          y1: o.y2,
+                          x2: o.x1,
+                          y2: o.y1,
+                        }
                       : o
                   )
                 );

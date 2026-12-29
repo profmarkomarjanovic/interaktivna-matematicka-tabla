@@ -26,6 +26,7 @@ export type ToolType =
 export type StrokeStyle = 'solid' | 'dashed' | 'dotted';
 export type PolygonMode = 'freehand' | 'regular';
 export type CircleMode = 'center' | 'bbox';
+export type ArrowHeadStyle = 'none' | 'triangle' | 'open' | 'dot' | 'bar' | 'diamond';
 
 export interface Vec2 {
   x: number;
@@ -83,6 +84,11 @@ export interface SegmentObj extends BaseBoardObject {
   extendStart?: boolean;
   extendEnd?: boolean;
   tickMarks?: 0 | 1 | 2 | 3;
+  startArrow?: ArrowHeadStyle;
+  endArrow?: ArrowHeadStyle;
+  showVectorLabel?: boolean;
+  vectorLabel?: string;
+  vectorSubIndex?: string;
 }
 
 export interface PolylineObj extends BaseBoardObject {
