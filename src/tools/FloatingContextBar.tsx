@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowLeftRight, Copy, Edit3, Link2, Scissors, Sigma, Trash2, Wand2 } from 'lucide-react';
 import { getSegmentExtensions, getSelectionBounds, worldToScreen } from '../board/geometry';
 import { DEFAULT_TEXT_STYLE, TextStyleState } from '../board/textStyles';
@@ -7,6 +7,8 @@ import {
   formatPointLabelToken,
   parsePointLabelList,
   parsePointLabelToken,
+  sanitizeBaseLetter,
+  sanitizeSubIndex,
 } from '../board/pointLabel';
 import {
   ArrowHeadStyle,
@@ -80,6 +82,41 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
   onDelete,
 }) => {
   const [arrowPicker, setArrowPicker] = useState<'start' | 'end' | null>(null);
+  const [pointIndexPickerOpen, setPointIndexPickerOpen] = useState<boolean>(false);
+  const [quickBaseLetter, setQuickBaseLetter] = useState<string>('A');
+  const [quickFixedIndex, setQuickFixedIndex] = useState<string>('1');
+  const [pointListDraft, setPointListDraft] = useState<string>('');
+  const [segDraft0, setSegDraft0] = useState<string>('');
+  const [segDraft1, setSegDraft1] = useState<string>('');
+  const [editingPointInput, setEditingPointInput] = useState<boolean>(false);
+
+  const singleSelectedId = selectedObjects.length === 1 ? selectedObjects[0].id : null;
+  const singleSelectedObj = selectedObjects.length === 1 ? selectedObjects[0] : null;
+  const serializedShapeLabels =
+    singleSelectedObj?.type === 'segment'
+      ? JSON.stringify(singleSelectedObj.endpointLabels ?? [])
+      : singleSelectedObj?.type === 'polyline'
+        ? JSON.stringify(singleSelectedObj.endpointLabels ?? [])
+        : singleSelectedObj?.type === 'polygon'
+          ? JSON.stringify(singleSelectedObj.vertexLabels ?? [])
+          : '';
+
+  useEffect(() => {
+    setPointIndexPickerOpen(false);
+  }, [singleSelectedId]);
+
+  useEffect(() => {
+    if (editingPointInput || !singleSelectedObj) return;
+    if (singleSelectedObj.type === 'segment') {
+      setSegDraft0(formatPointLabelToken(singleSelectedObj.endpointLabels?.[0] ?? { label: 'A' }));
+      setSegDraft1(formatPointLabelToken(singleSelectedObj.endpointLabels?.[1] ?? { label: 'B' }));
+    } else if (singleSelectedObj.type === 'polyline') {
+      setPointListDraft(formatPointLabelList(singleSelectedObj.endpointLabels ?? []));
+    } else if (singleSelectedObj.type === 'polygon') {
+      setPointListDraft(formatPointLabelList(singleSelectedObj.vertexLabels ?? []));
+    }
+  }, [singleSelectedId, serializedShapeLabels, editingPointInput, singleSelectedObj]);
+
   if (selectedObjects.length === 0) return null;
   const bounds = getSelectionBounds(selectedObjects);
   if (!bounds) return null;
@@ -294,50 +331,240 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
                 </button>
               )}
               {singleLabeledShape.showEndpointLabels && onUpdatePointNames && (
-                singleLabeledShape.type === 'segment' ? (
-                  <div className="flex items-center gap-0.5 text-xs">
+                <div className="relative flex items-center gap-1">
+                  {singleLabeledShape.type === 'segment' ? (
+                    <div className="flex items-center gap-0.5 text-xs">
+                      <input
+                        type="text"
+                        maxLength={8}
+                        value={segDraft0}
+                        onFocus={() => setEditingPointInput(true)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSegDraft0(val);
+                          const parsed = parsePointLabelToken(val);
+                          if (parsed.label) {
+                            const second = singleLabeledShape.endpointLabels?.[1] ?? { label: 'B' };
+                            onUpdatePointNames([parsed, second]);
+                          }
+                        }}
+                        onBlur={() => {
+                          setEditingPointInput(false);
+                          setSegDraft0(
+                            formatPointLabelToken(
+                              singleLabeledShape.endpointLabels?.[0] ?? { label: 'A' }
+                            )
+                          );
+                        }}
+                        title={t.pointNames}
+                        className="w-10 h-6 px-1 text-center font-bold rounded-md border border-slate-200 bg-slate-50 text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                      <span className="text-slate-400">-</span>
+                      <input
+                        type="text"
+                        maxLength={8}
+                        value={segDraft1}
+                        onFocus={() => setEditingPointInput(true)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSegDraft1(val);
+                          const parsed = parsePointLabelToken(val);
+                          if (parsed.label) {
+                            const firstLbl = singleLabeledShape.endpointLabels?.[0] ?? { label: 'A' };
+                            onUpdatePointNames([firstLbl, parsed]);
+                          }
+                        }}
+                        onBlur={() => {
+                          setEditingPointInput(false);
+                          setSegDraft1(
+                            formatPointLabelToken(
+                              singleLabeledShape.endpointLabels?.[1] ?? { label: 'B' }
+                            )
+                          );
+                        }}
+                        title={t.pointNames}
+                        className="w-10 h-6 px-1 text-center font-bold rounded-md border border-slate-200 bg-slate-50 text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                    </div>
+                  ) : (
                     <input
                       type="text"
-                      maxLength={8}
-                      value={formatPointLabelToken(
-                        singleLabeledShape.endpointLabels?.[0] ?? { label: 'A' }
-                      )}
+                      value={pointListDraft}
+                      onFocus={() => setEditingPointInput(true)}
                       onChange={(e) => {
-                        const second = singleLabeledShape.endpointLabels?.[1] ?? { label: 'B' };
-                        onUpdatePointNames([parsePointLabelToken(e.target.value), second]);
+                        const val = e.target.value;
+                        setPointListDraft(val);
+                        const parsed = parsePointLabelList(val);
+                        if (parsed.length > 0) {
+                          onUpdatePointNames(parsed);
+                        }
                       }}
-                      title={t.pointNames}
-                      className="w-9 h-6 px-1 text-center font-bold rounded-md border border-slate-200 bg-slate-50 text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                    />
-                    <span className="text-slate-400">-</span>
-                    <input
-                      type="text"
-                      maxLength={8}
-                      value={formatPointLabelToken(
-                        singleLabeledShape.endpointLabels?.[1] ?? { label: 'B' }
-                      )}
-                      onChange={(e) => {
-                        const firstLbl = singleLabeledShape.endpointLabels?.[0] ?? { label: 'A' };
-                        onUpdatePointNames([firstLbl, parsePointLabelToken(e.target.value)]);
+                      onBlur={() => {
+                        setEditingPointInput(false);
+                        setPointListDraft(
+                          formatPointLabelList(
+                            singleLabeledShape.type === 'polygon'
+                              ? (singleLabeledShape.vertexLabels ?? [])
+                              : (singleLabeledShape.endpointLabels ?? [])
+                          )
+                        );
                       }}
+                      placeholder="A, B, C"
                       title={t.pointNames}
-                      className="w-9 h-6 px-1 text-center font-bold rounded-md border border-slate-200 bg-slate-50 text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      className="w-32 h-6 px-1.5 text-xs font-bold rounded-md border border-slate-200 bg-slate-50 text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
                     />
-                  </div>
-                ) : (
-                  <input
-                    type="text"
-                    value={formatPointLabelList(
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setPointIndexPickerOpen((p) => !p)}
+                    title={t.pointIndex}
+                    className={`px-1.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                      pointIndexPickerOpen
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-slate-100 hover:bg-blue-100 text-slate-700'
+                    }`}
+                  >
+                    A₁
+                  </button>
+
+                  {pointIndexPickerOpen && (() => {
+                    const count =
+                      singleLabeledShape.type === 'segment'
+                        ? 2
+                        : singleLabeledShape.points.length;
+                    const currentEntries =
                       singleLabeledShape.type === 'polygon'
                         ? (singleLabeledShape.vertexLabels ?? [])
-                        : (singleLabeledShape.endpointLabels ?? [])
-                    )}
-                    onChange={(e) => onUpdatePointNames(parsePointLabelList(e.target.value))}
-                    placeholder="A, B, C"
-                    title={t.pointNames}
-                    className="w-28 h-6 px-1.5 text-xs font-bold rounded-md border border-slate-200 bg-slate-50 text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  />
-                )
+                        : (singleLabeledShape.endpointLabels ?? []);
+
+                    const applyLetters = () => {
+                      const next: PointLabelEntry[] = Array.from({ length: count }, (_, i) => ({
+                        label: currentEntries[i]?.label || String.fromCharCode(65 + (i % 26)),
+                      }));
+                      onUpdatePointNames(next);
+                      setPointIndexPickerOpen(false);
+                    };
+
+                    const applySeqIndex = (base: string) => {
+                      const cleanBase = sanitizeBaseLetter(base);
+                      const next: PointLabelEntry[] = Array.from({ length: count }, (_, i) => ({
+                        label: cleanBase,
+                        subIndex: String(i + 1),
+                      }));
+                      onUpdatePointNames(next);
+                    };
+
+                    const applyFixedIndex = (idx: string) => {
+                      const cleanIdx = sanitizeSubIndex(idx) || '1';
+                      const next: PointLabelEntry[] = Array.from({ length: count }, (_, i) => ({
+                        label: currentEntries[i]?.label || String.fromCharCode(65 + (i % 26)),
+                        subIndex: cleanIdx,
+                      }));
+                      onUpdatePointNames(next);
+                    };
+
+                    return (
+                      <div className="absolute left-0 top-full mt-1.5 p-2 rounded-xl bg-white border border-slate-200 shadow-xl space-y-1.5 z-40 w-56 text-xs">
+                        <div className="flex gap-1">
+                          <button
+                            type="button"
+                            onClick={applyLetters}
+                            className="flex-1 py-1 px-2 rounded-lg bg-slate-100 hover:bg-blue-100 text-slate-700 font-semibold transition"
+                          >
+                            A, B, C
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => applySeqIndex(quickBaseLetter)}
+                            className="flex-1 py-1 px-2 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold transition"
+                          >
+                            {quickBaseLetter}₁, {quickBaseLetter}₂
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => applyFixedIndex(quickFixedIndex)}
+                            className="flex-1 py-1 px-2 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold transition"
+                          >
+                            A{quickFixedIndex === "'" ? "'" : '₁'}, B{quickFixedIndex === "'" ? "'" : '₁'}
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-1 pt-1 border-t border-slate-100">
+                          <span className="text-[11px] font-semibold text-slate-500">
+                            {t.pointBaseLetter}:
+                          </span>
+                          <div className="flex items-center gap-1">
+                            {['A', 'B', 'M', 'P'].map((ltr) => (
+                              <button
+                                key={ltr}
+                                type="button"
+                                onClick={() => {
+                                  setQuickBaseLetter(ltr);
+                                  applySeqIndex(ltr);
+                                }}
+                                className={`w-5 h-5 rounded font-bold text-[11px] ${
+                                  quickBaseLetter === ltr
+                                    ? 'bg-blue-600 text-white'
+                                    : 'bg-slate-100 text-slate-700 hover:bg-blue-100'
+                                }`}
+                              >
+                                {ltr}
+                              </button>
+                            ))}
+                            <input
+                              type="text"
+                              maxLength={2}
+                              value={quickBaseLetter}
+                              onChange={(e) => {
+                                const val = e.target.value.toUpperCase();
+                                setQuickBaseLetter(val);
+                                if (val.trim()) applySeqIndex(val);
+                              }}
+                              className="w-7 h-5 text-center font-bold rounded border border-slate-200 bg-slate-50 text-[11px]"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[11px] font-semibold text-slate-500">
+                            {t.pointIndex}:
+                          </span>
+                          <div className="flex items-center gap-1">
+                            {['1', '2', '3', "'"].map((idx) => (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={() => {
+                                  setQuickFixedIndex(idx);
+                                  applyFixedIndex(idx);
+                                }}
+                                className={`w-5 h-5 rounded font-bold text-[11px] ${
+                                  quickFixedIndex === idx
+                                    ? 'bg-blue-600 text-white'
+                                    : 'bg-slate-100 text-slate-700 hover:bg-blue-100'
+                                }`}
+                              >
+                                {idx}
+                              </button>
+                            ))}
+                            <input
+                              type="text"
+                              maxLength={6}
+                              value={quickFixedIndex}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setQuickFixedIndex(val);
+                                if (val.trim()) applyFixedIndex(val);
+                              }}
+                              className="w-7 h-5 text-center font-bold rounded border border-slate-200 bg-slate-50 text-[11px]"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
               )}
             </div>
           )}

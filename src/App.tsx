@@ -2564,8 +2564,10 @@ export function App() {
                 </div>
               )}
 
-              {/* Point Naming & Index Options when Point tool is active */}
-              {tool === 'point' && (() => {
+              {/* Point Naming & Index Options when Point tool is active, or Segment/Polygon with point names */}
+              {(tool === 'point' ||
+                ((tool === 'segment' || tool === 'polygon') && showObjectPointNames)) &&
+                (() => {
                 const nextPt = getNextPointLabel(currentPage.objects, pointNamingConfig);
                 const nextDisplay = formatPointDisplay(nextPt.label, nextPt.subIndex);
                 return (
