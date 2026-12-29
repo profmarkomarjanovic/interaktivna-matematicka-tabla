@@ -12,6 +12,7 @@ import {
   scaleObjectInBounds,
   screenToWorld,
   snapAnglePoint,
+  splitLinearObject,
   translateObject,
   updateEditableVertex,
   withSegmentExtensions,
@@ -352,6 +353,18 @@ describe('Segment Extensions, Collinear Stretch, and Merging', () => {
     if (mergedAngled?.type === 'polyline') {
       expect(mergedAngled.points).toHaveLength(3);
       expect(mergedAngled.points[2]).toEqual({ x: 100, y: 80 });
+
+      const splitBack = splitLinearObject(mergedAngled, 'sp');
+      expect(splitBack).toHaveLength(2);
+      expect(splitBack[0].x1).toBe(0);
+      expect(splitBack[0].x2).toBe(100);
+      expect(splitBack[1].x1).toBe(100);
+      expect(splitBack[1].y2).toBe(80);
     }
+
+    const splitSingle = splitLinearObject(baseSeg, 'half');
+    expect(splitSingle).toHaveLength(2);
+    expect(splitSingle[0].x2).toBe(50);
+    expect(splitSingle[1].x1).toBe(50);
   });
 });

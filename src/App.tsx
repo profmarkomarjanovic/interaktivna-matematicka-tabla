@@ -20,7 +20,6 @@ import {
   Layers,
   Magnet,
   Maximize,
-  Minus,
   MousePointer,
   PenTool,
   Play,
@@ -77,6 +76,7 @@ import {
   smoothFreehandPoints,
   snapAnglePoint,
   snapPoint,
+  splitLinearObject,
   translateObject,
   updateEditableVertex,
   withSegmentExtensions,
@@ -243,6 +243,7 @@ export function App() {
   const [fillShape, setFillShape] = useState<boolean>(false);
   const [showMeasure, setShowMeasure] = useState<boolean>(true);
   const [showSegmentEndpoints, setShowSegmentEndpoints] = useState<boolean>(true);
+  const [segmentDrawKind, setSegmentDrawKind] = useState<'segment' | 'ray' | 'line'>('segment');
   const [tickMarks, setTickMarks] = useState<0 | 1 | 2 | 3>(0);
   const [smoothing, setSmoothing] = useState<boolean>(true);
   const [polygonMode, setPolygonMode] = useState<PolygonMode>('freehand');
@@ -1321,11 +1322,12 @@ export function App() {
         dashed,
         isPenPressure: e.pointerType === 'pen',
       });
-    } else if (tool === 'segment' || tool === 'ray' || tool === 'line' || tool === 'arrow') {
+    } else if (tool === 'segment' || tool === 'arrow') {
+      const kind = tool === 'arrow' ? 'arrow' : segmentDrawKind;
       setDraftObject({
         id: 'draft',
         type: 'segment',
-        kind: tool,
+        kind,
         x1: pt.x,
         y1: pt.y,
         x2: pt.x,
@@ -1333,10 +1335,10 @@ export function App() {
         color,
         width: lineWidth,
         dashed,
-        showLength: showMeasure && tool === 'segment',
-        showEndpoints: (tool === 'segment' || tool === 'ray') ? showSegmentEndpoints : false,
-        extendStart: tool === 'line',
-        extendEnd: tool === 'ray' || tool === 'line',
+        showLength: showMeasure && kind === 'segment',
+        showEndpoints: (kind === 'segment' || kind === 'ray') ? showSegmentEndpoints : false,
+        extendStart: kind === 'line',
+        extendEnd: kind === 'ray' || kind === 'line',
         tickMarks,
       });
     } else if (tool === 'circle') {
@@ -1938,9 +1940,18 @@ export function App() {
     { id: 'pen', label: t.pen, icon: <PenTool className="w-5 h-5" /> },
     { id: 'eraser', label: t.eraser, icon: <Eraser className="w-5 h-5" /> },
     { id: 'point', label: t.point, icon: <Circle className="w-3.5 h-3.5 fill-current" /> },
-    { id: 'segment', label: t.segment, icon: <SegmentIcon className="w-5 h-5" /> },
-    { id: 'ray', label: t.ray, icon: <ArrowRight className="w-5 h-5" /> },
-    { id: 'line', label: t.line, icon: <Minus className="w-5 h-5 -rotate-45" /> },
+    {
+      id: 'segment',
+      label: `${t.segment} / ${t.ray} / ${t.line}`,
+      icon: (
+        <div className="relative flex items-center justify-center">
+          <SegmentIcon className="w-5 h-5" />
+          <span className="absolute -bottom-1 -right-1.5 text-[8px] font-bold leading-none opacity-75">
+            →
+          </span>
+        </div>
+      ),
+    },
     { id: 'arrow', label: t.arrow, icon: <ArrowRight className="w-5 h-5 -rotate-45" /> },
     { id: 'angle', label: t.angleTool, icon: <CornerUpRight className="w-5 h-5" /> },
     { id: 'circle', label: t.circle, icon: <Circle className="w-5 h-5" /> },
@@ -2208,6 +2219,50 @@ export function App() {
                   </button>
                 ))}
               </div>
+
+              {/* Segment Mode Quick-Pick (Duž / Poluprava / Prava) */}
+              {tool === 'segment' && (
+                <div className="mt-2.5 p-2 rounded-xl bg-blue-50 border border-blue-200 space-y-1.5 text-xs">
+                  <div className="grid grid-cols-3 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setSegmentDrawKind('segment')}
+                      className={`py-1.5 px-1 rounded-lg font-semibold flex flex-col items-center justify-center gap-0.5 transition ${
+                        segmentDrawKind === 'segment'
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-white text-slate-700 hover:bg-blue-100'
+                      }`}
+                    >
+                      <span className="text-[11px] leading-none">●—●</span>
+                      <span className="text-[10px] leading-none">{t.segment.split(' ')[0]}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSegmentDrawKind('ray')}
+                      className={`py-1.5 px-1 rounded-lg font-semibold flex flex-col items-center justify-center gap-0.5 transition ${
+                        segmentDrawKind === 'ray'
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-white text-slate-700 hover:bg-blue-100'
+                      }`}
+                    >
+                      <span className="text-[11px] leading-none">●→</span>
+                      <span className="text-[10px] leading-none">{t.ray}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSegmentDrawKind('line')}
+                      className={`py-1.5 px-1 rounded-lg font-semibold flex flex-col items-center justify-center gap-0.5 transition ${
+                        segmentDrawKind === 'line'
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-white text-slate-700 hover:bg-blue-100'
+                      }`}
+                    >
+                      <span className="text-[11px] leading-none">↔</span>
+                      <span className="text-[10px] leading-none">{t.line}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Polygon Mode Quick-Pick when Polygon tool is active */}
               {tool === 'polygon' && (
@@ -3016,6 +3071,23 @@ export function App() {
                 commitObjects(next);
                 setSelectedIds([merged.id]);
               }}
+              onSplitSegments={() => {
+                const targets = selectedObjects.filter(
+                  (o): o is SegmentObj | PolylineObj =>
+                    o.type === 'polyline' || (o.type === 'segment' && o.kind !== 'arrow')
+                );
+                if (targets.length === 0) return;
+                const replaceMap = new Map<string, SegmentObj[]>();
+                const newIds: string[] = [];
+                targets.forEach((item, idx) => {
+                  const pieces = splitLinearObject(item, `seg-${Date.now()}-${idx}`);
+                  replaceMap.set(item.id, pieces);
+                  pieces.forEach((p) => newIds.push(p.id));
+                });
+                const next = currentPage.objects.flatMap((o) => replaceMap.get(o.id) ?? [o]);
+                commitObjects(next);
+                setSelectedIds(newIds);
+              }}
               onConvertToFormula={() => void handleConvertToFormula()}
               onRemoveImageBackground={() => {
                 if (selectedObjects.length === 1 && selectedObjects[0].type === 'image') {
@@ -3065,6 +3137,12 @@ export function App() {
                   (o) => (o.type === 'segment' && o.kind !== 'arrow') || o.type === 'polyline'
                 )
               }
+              canSplitSegments={
+                selectedObjects.length >= 1 &&
+                selectedObjects.every(
+                  (o) => o.type === 'polyline' || (o.type === 'segment' && o.kind !== 'arrow')
+                )
+              }
               hasSelection={selectedIds.length > 0}
               t={t}
               onMergeSegments={() => {
@@ -3080,6 +3158,23 @@ export function App() {
                 next.push(merged);
                 commitObjects(next);
                 setSelectedIds([merged.id]);
+              }}
+              onSplitSegments={() => {
+                const targets = selectedObjects.filter(
+                  (o): o is SegmentObj | PolylineObj =>
+                    o.type === 'polyline' || (o.type === 'segment' && o.kind !== 'arrow')
+                );
+                if (targets.length === 0) return;
+                const replaceMap = new Map<string, SegmentObj[]>();
+                const newIds: string[] = [];
+                targets.forEach((item, idx) => {
+                  const pieces = splitLinearObject(item, `seg-${Date.now()}-${idx}`);
+                  replaceMap.set(item.id, pieces);
+                  pieces.forEach((p) => newIds.push(p.id));
+                });
+                const next = currentPage.objects.flatMap((o) => replaceMap.get(o.id) ?? [o]);
+                commitObjects(next);
+                setSelectedIds(newIds);
               }}
               onConvertToFormula={() => void handleConvertToFormula()}
               onRemoveImageBackground={() => {

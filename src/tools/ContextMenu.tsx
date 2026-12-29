@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowDownToLine, ArrowUpToLine, ClipboardPaste, Copy, Link2, Sigma, Trash2, Wand2 } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpToLine, ClipboardPaste, Copy, Link2, Scissors, Sigma, Trash2, Wand2 } from 'lucide-react';
 import { Translations } from '../i18n';
 
 interface ContextMenuProps {
@@ -8,11 +8,13 @@ interface ContextMenuProps {
   hasInk: boolean;
   hasSingleImage?: boolean;
   canMergeSegments?: boolean;
+  canSplitSegments?: boolean;
   hasSelection: boolean;
   t: Translations;
   onConvertToFormula: () => void;
   onRemoveImageBackground?: () => void;
   onMergeSegments?: () => void;
+  onSplitSegments?: () => void;
   onPaste?: () => void;
   onDuplicate: () => void;
   onBringToFront: () => void;
@@ -27,11 +29,13 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   hasInk,
   hasSingleImage,
   canMergeSegments,
+  canSplitSegments,
   hasSelection,
   t,
   onConvertToFormula,
   onRemoveImageBackground,
   onMergeSegments,
+  onSplitSegments,
   onPaste,
   onDuplicate,
   onBringToFront,
@@ -86,6 +90,19 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
             >
               <Link2 className="w-4 h-4" />
               <span>{t.mergeSegments}</span>
+            </button>
+          )}
+          {canSplitSegments && onSplitSegments && (
+            <button
+              type="button"
+              onClick={() => {
+                onSplitSegments();
+                onClose();
+              }}
+              className="w-full px-3 py-2 flex items-center gap-2 hover:bg-amber-50 text-amber-800 font-semibold text-left"
+            >
+              <Scissors className="w-4 h-4" />
+              <span>{t.splitSegments}</span>
             </button>
           )}
           {hasInk && (

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Copy, Edit3, Link2, Sigma, Trash2, Wand2 } from 'lucide-react';
+import { Copy, Edit3, Link2, Scissors, Sigma, Trash2, Wand2 } from 'lucide-react';
 import { getSegmentExtensions, getSelectionBounds, worldToScreen } from '../board/geometry';
 import { DEFAULT_TEXT_STYLE, TextStyleState } from '../board/textStyles';
 import { BoardObject, Camera, PointObj, PolylineObj, SegmentObj, TextObj } from '../board/types';
@@ -20,6 +20,7 @@ interface FloatingContextBarProps {
   onToggleExtendEnd?: () => void;
   onToggleFullLine?: () => void;
   onMergeSegments?: () => void;
+  onSplitSegments?: () => void;
   onChangeTextStyle?: (patch: Partial<TextStyleState>) => void;
   onEditText?: (obj: TextObj) => void;
   onUpdatePointLabel?: (id: string, label: string, subIndex?: string) => void;
@@ -42,6 +43,7 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
   onToggleExtendEnd,
   onToggleFullLine,
   onMergeSegments,
+  onSplitSegments,
   onChangeTextStyle,
   onEditText,
   onUpdatePointLabel,
@@ -76,6 +78,11 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
     selectedObjects.length >= 2 &&
     selectedObjects.every(
       (o) => (o.type === 'segment' && o.kind !== 'arrow') || o.type === 'polyline'
+    );
+  const canSplitSegments =
+    selectedObjects.length >= 1 &&
+    selectedObjects.every(
+      (o) => o.type === 'polyline' || (o.type === 'segment' && o.kind !== 'arrow')
     );
   const plainTextObjects = selectedObjects.filter(
     (o): o is TextObj => o.type === 'text' && !o.isKatex
@@ -286,6 +293,19 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
             >
               <Link2 className="w-3.5 h-3.5" />
               <span>{t.mergeSegments}</span>
+            </button>
+          )}
+
+          {/* Split polyline into segments or split segment at midpoint */}
+          {canSplitSegments && onSplitSegments && (
+            <button
+              type="button"
+              onClick={onSplitSegments}
+              title={t.splitSegments}
+              className="px-2 py-1 rounded-lg bg-amber-100 text-amber-800 hover:bg-amber-200 text-xs font-semibold flex items-center gap-1 transition"
+            >
+              <Scissors className="w-3.5 h-3.5" />
+              <span>{t.splitSegments}</span>
             </button>
           )}
         </>

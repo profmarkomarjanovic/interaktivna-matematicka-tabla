@@ -13,8 +13,6 @@ export type ToolType =
   | 'eraser'
   | 'point'
   | 'segment'
-  | 'ray'
-  | 'line'
   | 'arrow'
   | 'angle'
   | 'circle'
