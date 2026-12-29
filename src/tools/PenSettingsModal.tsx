@@ -702,7 +702,14 @@ export const PenSettingsModal: React.FC<PenSettingsModalProps> = ({
                   </button>
                 </div>
                 <p className="text-[11px] text-violet-900 leading-relaxed">
-                  U Windows <strong>Xenx Tablet</strong> drajveru podesite: <strong>1. dugme (donje) → Right Click</strong> (šalje <code className="px-1 bg-white/70 rounded">buttons=2</code>) ili <strong>Eraser</strong> (<code className="px-1 bg-white/70 rounded">buttons=32</code>), a <strong>2. dugme (gornje) → Middle Click</strong> (<code className="px-1 bg-white/70 rounded">buttons=4</code>) i uključite <strong>Windows Ink</strong>.
+                  <strong>Važno za Windows Ink + Chrome/Edge:</strong> Chrome ne registruje{' '}
+                  <em>Right Click / Ink Eraser</em> dok olovka lebdi u vazduhu (dugme mora biti
+                  držano <strong>pre</strong> dodira vrha o tablu). Za rad <strong>i dok olovka
+                  lebdi</strong>, u Windows <strong>Xenx drajveru</strong> podesite dugmad kao
+                  prečice sa tastature: <strong>1. dugme → <code className="px-1 bg-white/70 rounded">Ctrl</code></strong>{' '}
+                  (drži i briši) ili <strong><code className="px-1 bg-white/70 rounded">Alt+E</code></strong>{' '}
+                  (prekidač gumice), a <strong>2. dugme → <code className="px-1 bg-white/70 rounded">Alt+Q</code></strong>{' '}
+                  (Kružni meni).
                 </p>
               </div>
 
