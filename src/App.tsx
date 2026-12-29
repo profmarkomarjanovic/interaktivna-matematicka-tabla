@@ -290,6 +290,9 @@ export function App() {
   const [isPenHovering, setIsPenHovering] = useState<boolean>(false);
   const [penHoverScreenPos, setPenHoverScreenPos] = useState<Vec2 | null>(null);
   const lastPenTimestampRef = useRef<number>(0);
+  const prevPenButtonsRef = useRef<number>(0);
+  const penBarrelEraseHoldRef = useRef<boolean>(false);
+  const [isPenBarrelEraseHold, setIsPenBarrelEraseHold] = useState<boolean>(false);
   const [xenxDetected, setXenxDetected] = useState<boolean>(false);
   const [showCoords, setShowCoords] = useState<boolean>(true);
   const [presentationMode, setPresentationMode] = useState<boolean>(false);
@@ -1061,7 +1064,7 @@ export function App() {
     renderSnapIndicator(ctx, currentSnap, currentPage.camera);
 
     const isEraserVisible =
-      (tool === 'eraser' || isEraseHold) &&
+      (tool === 'eraser' || isEraseHold || isPenBarrelEraseHold) &&
       hasPointerHovered &&
       !isSpaceHeld &&
       !isPanningRef.current;
@@ -1080,6 +1083,7 @@ export function App() {
     erasingIds,
     tool,
     isEraseHold,
+    isPenBarrelEraseHold,
     isSpaceHeld,
     hasPointerHovered,
     hoverWorld,
@@ -1173,27 +1177,45 @@ export function App() {
       return;
     }
 
-    const handlePenBarrelAction = (action: PenBarrelAction): boolean => {
+    const triggerPenBarrelAction = (
+      action: PenBarrelAction,
+      fromPointerDown: boolean
+    ): boolean => {
       if (action === 'none') return false;
       if (action === 'radial-always') {
+        setContextMenu(null);
         setRadialMenu({ x: e.clientX, y: e.clientY });
         return true;
       }
       if (action === 'radial-empty') {
         if (selectedIds.length > 0) {
+          setRadialMenu(null);
           setContextMenu({ x: e.clientX, y: e.clientY });
         } else {
+          setContextMenu(null);
           setRadialMenu({ x: e.clientX, y: e.clientY });
         }
         return true;
       }
+      if (action === 'eraser-toggle') {
+        setTool((prev) => (prev === 'eraser' ? 'pen' : 'eraser'));
+        return true;
+      }
       if (action === 'eraser') {
-        const rawWorld = screenToWorld(sp, currentPage.camera);
-        setHoverWorld(rawWorld);
-        setHasPointerHovered(true);
-        isDrawingRef.current = true;
-        e.currentTarget.setPointerCapture(e.pointerId);
-        startEraseSession(rawWorld);
+        penBarrelEraseHoldRef.current = true;
+        setIsPenBarrelEraseHold(true);
+        if (fromPointerDown || (e.buttons & 1)) {
+          const rawWorld = screenToWorld(sp, currentPage.camera);
+          setHoverWorld(rawWorld);
+          setHasPointerHovered(true);
+          isDrawingRef.current = true;
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore
+          }
+          startEraseSession(rawWorld);
+        }
         return true;
       }
       if (action === 'undo') {
@@ -1206,18 +1228,36 @@ export function App() {
       }
       if (action === 'pan') {
         isPanningRef.current = { startScreen: sp, startCam: currentPage.camera };
-        e.currentTarget.setPointerCapture(e.pointerId);
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
         return true;
       }
       return false;
     };
 
     // Pen barrel button 1 (buttons & 2) and barrel button 2 (buttons & 4 or button === 1)
-    if (e.pointerType === 'pen' && (e.buttons & 2)) {
-      if (handlePenBarrelAction(penSettings.barrelButton1Action)) return;
-    }
-    if (e.pointerType === 'pen' && ((e.buttons & 4) || e.button === 1)) {
-      if (handlePenBarrelAction(penSettings.barrelButton2Action)) return;
+    if (e.pointerType === 'pen') {
+      const prevButtons = prevPenButtonsRef.current;
+      prevPenButtonsRef.current = e.buttons;
+      const b1Down = (e.buttons & 2) !== 0 || e.button === 2;
+      const b2Down = (e.buttons & 4) !== 0 || e.button === 1;
+      if (b1Down) {
+        if (triggerPenBarrelAction(penSettings.barrelButton1Action, true)) return;
+      }
+      if (b2Down) {
+        if (triggerPenBarrelAction(penSettings.barrelButton2Action, true)) return;
+      }
+      // If barrel eraser hold is active while hovering and tip touches down
+      if (penBarrelEraseHoldRef.current && (e.buttons & 1) && (prevButtons & 6) !== 0) {
+        const rawWorld = screenToWorld(sp, currentPage.camera);
+        isDrawingRef.current = true;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        startEraseSession(rawWorld);
+        return;
+      }
     }
 
     // Panning: Middle mouse, Space+drag, or Pan tool
@@ -1237,11 +1277,12 @@ export function App() {
     setHoverWorld(rawWorld);
     setHasPointerHovered(true);
 
-    // Eraser (tool, hold-to-erase key, or hardware pen eraser)
+    // Eraser (tool, hold-to-erase key, pen barrel erase hold, or hardware pen eraser)
     if (
       (penSettings.hardwareEraserEnabled &&
         e.pointerType === 'pen' &&
         (e.buttons & 32 || e.button === 5)) ||
+      (e.pointerType === 'pen' && penBarrelEraseHoldRef.current) ||
       tool === 'eraser' ||
       isEraseHoldRef.current
     ) {
@@ -1595,6 +1636,82 @@ export function App() {
 
     const sp = getScreenPoint(e);
 
+    // Deterministic barrel-button edge detection for hovering/moving pen (Windows Ink)
+    if (e.pointerType === 'pen') {
+      const prevButtons = prevPenButtonsRef.current;
+      const curButtons = e.buttons;
+      if (curButtons !== prevButtons) {
+        prevPenButtonsRef.current = curButtons;
+        const b1Pressed = (curButtons & 2) !== 0 && (prevButtons & 2) === 0;
+        const b2Pressed = (curButtons & 4) !== 0 && (prevButtons & 4) === 0;
+        const b1Released = (curButtons & 2) === 0 && (prevButtons & 2) !== 0;
+        const b2Released = (curButtons & 4) === 0 && (prevButtons & 4) !== 0;
+
+        const handleHoverBarrelPress = (action: PenBarrelAction) => {
+          if (action === 'radial-always') {
+            setContextMenu(null);
+            setRadialMenu({ x: e.clientX, y: e.clientY });
+          } else if (action === 'radial-empty') {
+            if (selectedIds.length > 0) {
+              setRadialMenu(null);
+              setContextMenu({ x: e.clientX, y: e.clientY });
+            } else {
+              setContextMenu(null);
+              setRadialMenu({ x: e.clientX, y: e.clientY });
+            }
+          } else if (action === 'eraser-toggle') {
+            setTool((prev) => (prev === 'eraser' ? 'pen' : 'eraser'));
+          } else if (action === 'eraser') {
+            penBarrelEraseHoldRef.current = true;
+            setIsPenBarrelEraseHold(true);
+            if ((curButtons & 1) !== 0 && !eraseSessionRef.current) {
+              const w = screenToWorld(sp, currentPage.camera);
+              isDrawingRef.current = true;
+              startEraseSession(w);
+            }
+          } else if (action === 'undo') {
+            handleUndo();
+          } else if (action === 'select-toggle') {
+            setTool((prev) => (prev === 'select' ? 'pen' : 'select'));
+          } else if (action === 'pan') {
+            isPanningRef.current = { startScreen: sp, startCam: currentPage.camera };
+          }
+        };
+
+        if (b1Pressed) handleHoverBarrelPress(penSettings.barrelButton1Action);
+        if (b2Pressed) handleHoverBarrelPress(penSettings.barrelButton2Action);
+
+        if (
+          (b1Released && penSettings.barrelButton1Action === 'eraser') ||
+          (b2Released && penSettings.barrelButton2Action === 'eraser')
+        ) {
+          const stillHeld =
+            ((curButtons & 2) !== 0 && penSettings.barrelButton1Action === 'eraser') ||
+            ((curButtons & 4) !== 0 && penSettings.barrelButton2Action === 'eraser');
+          if (!stillHeld) {
+            penBarrelEraseHoldRef.current = false;
+            setIsPenBarrelEraseHold(false);
+            if (eraseSessionRef.current) {
+              const session = eraseSessionRef.current;
+              eraseSessionRef.current = null;
+              isDrawingRef.current = false;
+              if (session.changed) {
+                setUndoStack((prev) => [...prev.slice(-49), session.initialObjects]);
+                setRedoStack([]);
+              }
+            }
+          }
+        }
+
+        if (
+          (b1Released && penSettings.barrelButton1Action === 'pan') ||
+          (b2Released && penSettings.barrelButton2Action === 'pan')
+        ) {
+          isPanningRef.current = null;
+        }
+      }
+    }
+
     if (isPanningRef.current) {
       const dx = sp.x - isPanningRef.current.startScreen.x;
       const dy = sp.y - isPanningRef.current.startScreen.y;
@@ -1905,6 +2022,16 @@ export function App() {
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'pen') {
+      prevPenButtonsRef.current = e.buttons;
+      const stillBarrelEraser =
+        ((e.buttons & 2) !== 0 && penSettings.barrelButton1Action === 'eraser') ||
+        ((e.buttons & 4) !== 0 && penSettings.barrelButton2Action === 'eraser');
+      if (!stillBarrelEraser && penBarrelEraseHoldRef.current) {
+        penBarrelEraseHoldRef.current = false;
+        setIsPenBarrelEraseHold(false);
+      }
+    }
     if (isPanningRef.current) {
       isPanningRef.current = null;
       try {
@@ -3325,14 +3452,8 @@ export function App() {
             onWheel={handleWheel}
             onContextMenu={(e) => {
               e.preventDefault();
-              if (
-                isPenHovering &&
-                (penSettings.barrelButton1Action === 'eraser' ||
-                  penSettings.barrelButton1Action === 'pan' ||
-                  penSettings.barrelButton1Action === 'undo' ||
-                  penSettings.barrelButton1Action === 'select-toggle' ||
-                  penSettings.barrelButton1Action === 'none')
-              ) {
+              // Pen barrel button actions are handled deterministically via PointerEvent buttons
+              if (isPenHovering || Date.now() - lastPenTimestampRef.current < 350) {
                 return;
               }
               if (shortcutSettings.penButtonAction === 'eraser') return;
@@ -3350,7 +3471,7 @@ export function App() {
             className={`w-full h-full block ${
               isSpaceHeld || tool === 'pan'
                 ? 'cursor-grab active:cursor-grabbing'
-                : tool === 'eraser' || isEraseHold
+                : tool === 'eraser' || isEraseHold || isPenBarrelEraseHold
                 ? 'cursor-none'
                 : tool === 'select'
                 ? 'cursor-default'
@@ -3362,7 +3483,8 @@ export function App() {
             isPenHovering &&
             penHoverScreenPos &&
             tool === 'pen' &&
-            !isEraseHold && (
+            !isEraseHold &&
+            !isPenBarrelEraseHold && (
               <div
                 className="pointer-events-none absolute z-30 rounded-full border border-violet-600/80 shadow-xs"
                 style={{
@@ -3376,11 +3498,21 @@ export function App() {
               />
             )}
 
-          {isEraseHold && (
+          {(isEraseHold || isPenBarrelEraseHold) && (
             <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-full bg-slate-900/85 text-white text-[11px] font-semibold shadow-md backdrop-blur-xs flex items-center gap-1.5">
               <Eraser className="w-3.5 h-3.5 text-amber-300" />
               <span>
-                Gumica aktivna — pusti <kbd className="px-1 py-0.5 rounded bg-white/15 font-mono">{formatHoldKeyLabel(shortcutSettings.eraserHoldKey)}</kbd> za pisanje
+                {isPenBarrelEraseHold ? (
+                  'Gumica aktivna (dugme na olovci)'
+                ) : (
+                  <>
+                    Gumica aktivna — pusti{' '}
+                    <kbd className="px-1 py-0.5 rounded bg-white/15 font-mono">
+                      {formatHoldKeyLabel(shortcutSettings.eraserHoldKey)}
+                    </kbd>{' '}
+                    za pisanje
+                  </>
+                )}
               </span>
             </div>
           )}

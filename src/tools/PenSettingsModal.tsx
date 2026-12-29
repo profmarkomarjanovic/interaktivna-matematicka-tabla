@@ -59,14 +59,25 @@ interface LiveTelemetry {
 }
 
 const BARREL_ACTION_OPTIONS: Array<{ value: PenBarrelAction; label: string }> = [
+  { value: 'eraser', label: 'Gumica (drži dugme i briši)' },
+  { value: 'eraser-toggle', label: 'Prebaci Olovka ↔ Gumica (klik)' },
   { value: 'radial-empty', label: 'Kružni meni (na prazno)' },
   { value: 'radial-always', label: 'Uvek kružni meni' },
   { value: 'pan', label: 'Pomeranje table (Pan)' },
-  { value: 'eraser', label: 'Gumica (drži)' },
   { value: 'undo', label: 'Opozovi poslednji potez (Undo)' },
   { value: 'select-toggle', label: 'Prebaci Olovka ↔ Izbor' },
   { value: 'none', label: 'Isključeno' },
 ];
+
+function describePenButtonsMask(mask: number): string {
+  if (!mask) return '0 (ništa)';
+  const parts: string[] = [];
+  if (mask & 1) parts.push('Vrh (1)');
+  if (mask & 2) parts.push('Dugme 1 / Desni klik (2)');
+  if (mask & 4) parts.push('Dugme 2 / Srednji klik (4)');
+  if (mask & 32) parts.push('Gumica (32)');
+  return parts.length > 0 ? parts.join(' + ') : `Maska ${mask}`;
+}
 
 const CURVE_PRESETS: Array<{ id: PressureCurvePreset; label: string; gamma?: number }> = [
   { id: 'linear', label: 'Linearna', gamma: 1.0 },
@@ -639,6 +650,34 @@ export const PenSettingsModal: React.FC<PenSettingsModalProps> = ({
 
           {tab === 'buttons' && (
             <div className="space-y-3.5">
+              {/* Xenx P3 1060 Quick Setup */}
+              <div className="p-3.5 rounded-xl border border-violet-200 bg-violet-50/70 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="font-bold text-violet-950">
+                    Brzo podešavanje za Xenx P3 1060 (1. dugme = Gumica)
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      update({
+                        tabletProfile: 'xenx',
+                        pressureGamma: TABLET_PROFILES.xenx.recommendedGamma,
+                        pressureDeadzone: TABLET_PROFILES.xenx.recommendedDeadzone,
+                        barrelButton1Action: 'eraser',
+                        barrelButton2Action: 'radial-empty',
+                        hardwareEraserEnabled: true,
+                      })
+                    }
+                    className="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-semibold transition cursor-pointer"
+                  >
+                    Primeni Xenx P3 1060 preset
+                  </button>
+                </div>
+                <p className="text-[11px] text-violet-900 leading-relaxed">
+                  U Windows <strong>Xenx Tablet</strong> drajveru podesite: <strong>1. dugme (donje) → Right Click</strong> (šalje <code className="px-1 bg-white/70 rounded">buttons=2</code>) ili <strong>Eraser</strong> (<code className="px-1 bg-white/70 rounded">buttons=32</code>), a <strong>2. dugme (gornje) → Middle Click</strong> (<code className="px-1 bg-white/70 rounded">buttons=4</code>) i uključite <strong>Windows Ink</strong>.
+                </p>
+              </div>
+
               {/* Tablet profile */}
               <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
                 <label className="block font-semibold text-slate-800">
@@ -805,9 +844,9 @@ export const PenSettingsModal: React.FC<PenSettingsModalProps> = ({
                   </div>
                 </div>
                 <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50">
-                  <div className="text-[10px] text-slate-500 uppercase font-semibold">Buttons mask</div>
-                  <div className="text-sm font-bold text-slate-900 font-mono mt-0.5">
-                    {telemetry.buttons}
+                  <div className="text-[10px] text-slate-500 uppercase font-semibold">Dugmad (Buttons)</div>
+                  <div className="text-xs font-bold text-slate-900 font-mono mt-0.5 truncate" title={describePenButtonsMask(telemetry.buttons)}>
+                    {describePenButtonsMask(telemetry.buttons)}
                   </div>
                 </div>
               </div>

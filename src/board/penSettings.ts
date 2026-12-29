@@ -5,6 +5,7 @@ export type PenBarrelAction =
   | 'radial-always'
   | 'pan'
   | 'eraser'
+  | 'eraser-toggle'
   | 'undo'
   | 'select-toggle'
   | 'none';
@@ -43,12 +44,12 @@ export const TABLET_PROFILES: Record<TabletProfileId, TabletProfileInfo> = {
   },
   xenx: {
     id: 'xenx',
-    name: 'Xenx (X1 / P1 / P3)',
+    name: 'Xenx (P3 1060 / X1 / P1)',
     driverName: 'Xenx Tablet Driver + Windows Ink',
     notes: [
       'U Xenx drajveru uključite "Windows Ink" za punih 8.192 nivoa pritiska u browseru.',
-      'Primarno dugme na olovci podesite na "Right Click" (buttons=2), a sekundarno na "Middle Click" (buttons=4).',
-      'Za brzo brisanje koristite zadnji kraj olovke ili opciju "Gumica" na dugmetu olovke.',
+      'Za brzo brisanje prvim dugmetom: u Xenx drajveru podesite donje dugme na "Right Click" (šalje buttons=2) ili "Eraser" (buttons=32), a ovde izaberite "Gumica (drži)" ili "Prebaci Olovka ↔ Gumica".',
+      'Sekundarno (gornje) dugme u Xenx drajveru podesite na "Middle Click" (buttons=4) za kružni meni ili pomeranje table.',
     ],
     recommendedGamma: 0.9,
     recommendedDeadzone: 0.02,
@@ -160,6 +161,7 @@ const VALID_BARREL_ACTIONS: Set<PenBarrelAction> = new Set([
   'radial-always',
   'pan',
   'eraser',
+  'eraser-toggle',
   'undo',
   'select-toggle',
   'none',
