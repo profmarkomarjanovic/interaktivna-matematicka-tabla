@@ -97,6 +97,8 @@ export interface Translations {
   dashedLine: string;
   showMeasure: string;
   showEndpoints: string;
+  showPointNames: string;
+  pointNames: string;
   extendStartRay: string;
   extendEndRay: string;
   makeFullLine: string;
@@ -269,6 +271,8 @@ export const translations: Record<ScriptType, Translations> = {
     dashedLine: 'Испрекидана линија',
     showMeasure: 'Прикажи меру',
     showEndpoints: 'Прикажи тачке',
+    showPointNames: 'Имена тачака',
+    pointNames: 'Имена тачака (нпр. A, B, C ili A_1)',
     extendStartRay: 'Полуправа (почетак)',
     extendEndRay: 'Полуправа (крај)',
     makeFullLine: 'Права (обе стране)',
@@ -431,6 +435,8 @@ export const translations: Record<ScriptType, Translations> = {
     dashedLine: 'Isprekidana linija',
     showMeasure: 'Prikaži meru',
     showEndpoints: 'Prikaži tačke',
+    showPointNames: 'Imena tačaka',
+    pointNames: 'Imena tačaka (npr. A, B, C ili A_1)',
     extendStartRay: 'Poluprava (početak)',
     extendEndRay: 'Poluprava (kraj)',
     makeFullLine: 'Prava (obe strane)',

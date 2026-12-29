@@ -3,10 +3,18 @@ import { ArrowLeftRight, Copy, Edit3, Link2, Scissors, Sigma, Trash2, Wand2 } fr
 import { getSegmentExtensions, getSelectionBounds, worldToScreen } from '../board/geometry';
 import { DEFAULT_TEXT_STYLE, TextStyleState } from '../board/textStyles';
 import {
+  formatPointLabelList,
+  formatPointLabelToken,
+  parsePointLabelList,
+  parsePointLabelToken,
+} from '../board/pointLabel';
+import {
   ArrowHeadStyle,
   BoardObject,
   Camera,
+  PointLabelEntry,
   PointObj,
+  PolygonObj,
   PolylineObj,
   SegmentObj,
   TextObj,
@@ -25,6 +33,8 @@ interface FloatingContextBarProps {
   onChangeWidth: (width: number) => void;
   onToggleDashed: () => void;
   onToggleEndpoints?: () => void;
+  onTogglePointNames?: () => void;
+  onUpdatePointNames?: (entries: PointLabelEntry[]) => void;
   onToggleExtendStart?: () => void;
   onToggleExtendEnd?: () => void;
   onToggleFullLine?: () => void;
@@ -52,6 +62,8 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
   onChangeWidth,
   onToggleDashed,
   onToggleEndpoints,
+  onTogglePointNames,
+  onUpdatePointNames,
   onToggleExtendStart,
   onToggleExtendEnd,
   onToggleFullLine,
@@ -90,6 +102,17 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
     ((selectedObjects[0].type === 'segment' && selectedObjects[0].kind !== 'arrow') ||
       selectedObjects[0].type === 'polyline')
       ? (selectedObjects[0] as SegmentObj | PolylineObj)
+      : null;
+  const singlePolygon =
+    selectedObjects.length === 1 && selectedObjects[0].type === 'polygon'
+      ? (selectedObjects[0] as PolygonObj)
+      : null;
+  const singleLabeledShape =
+    selectedObjects.length === 1 &&
+    (selectedObjects[0].type === 'segment' ||
+      selectedObjects[0].type === 'polyline' ||
+      selectedObjects[0].type === 'polygon')
+      ? (selectedObjects[0] as SegmentObj | PolylineObj | PolygonObj)
       : null;
   const linearExt = singleLinear
     ? singleLinear.type === 'segment'
@@ -238,6 +261,86 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
           >
             ---
           </button>
+
+          {/* Segment / Polyline / Polygon point names & endpoints */}
+          {singleLabeledShape && (onTogglePointNames || (singlePolygon && onToggleEndpoints)) && (
+            <div className="flex items-center gap-1 pl-1.5 border-l border-slate-200">
+              {singlePolygon && onToggleEndpoints && (
+                <button
+                  type="button"
+                  onClick={onToggleEndpoints}
+                  title={t.showEndpoints}
+                  className={`px-1.5 py-1 rounded-lg flex items-center justify-center transition ${
+                    singlePolygon.showEndpoints
+                      ? 'bg-blue-100 text-blue-700'
+                      : 'hover:bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  <SegmentIcon className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {onTogglePointNames && (
+                <button
+                  type="button"
+                  onClick={onTogglePointNames}
+                  title={t.showPointNames}
+                  className={`px-1.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                    singleLabeledShape.showEndpointLabels
+                      ? 'bg-blue-100 text-blue-700'
+                      : 'hover:bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  A, B
+                </button>
+              )}
+              {singleLabeledShape.showEndpointLabels && onUpdatePointNames && (
+                singleLabeledShape.type === 'segment' ? (
+                  <div className="flex items-center gap-0.5 text-xs">
+                    <input
+                      type="text"
+                      maxLength={8}
+                      value={formatPointLabelToken(
+                        singleLabeledShape.endpointLabels?.[0] ?? { label: 'A' }
+                      )}
+                      onChange={(e) => {
+                        const second = singleLabeledShape.endpointLabels?.[1] ?? { label: 'B' };
+                        onUpdatePointNames([parsePointLabelToken(e.target.value), second]);
+                      }}
+                      title={t.pointNames}
+                      className="w-9 h-6 px-1 text-center font-bold rounded-md border border-slate-200 bg-slate-50 text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    />
+                    <span className="text-slate-400">-</span>
+                    <input
+                      type="text"
+                      maxLength={8}
+                      value={formatPointLabelToken(
+                        singleLabeledShape.endpointLabels?.[1] ?? { label: 'B' }
+                      )}
+                      onChange={(e) => {
+                        const firstLbl = singleLabeledShape.endpointLabels?.[0] ?? { label: 'A' };
+                        onUpdatePointNames([firstLbl, parsePointLabelToken(e.target.value)]);
+                      }}
+                      title={t.pointNames}
+                      className="w-9 h-6 px-1 text-center font-bold rounded-md border border-slate-200 bg-slate-50 text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    />
+                  </div>
+                ) : (
+                  <input
+                    type="text"
+                    value={formatPointLabelList(
+                      singleLabeledShape.type === 'polygon'
+                        ? (singleLabeledShape.vertexLabels ?? [])
+                        : (singleLabeledShape.endpointLabels ?? [])
+                    )}
+                    onChange={(e) => onUpdatePointNames(parsePointLabelList(e.target.value))}
+                    placeholder="A, B, C"
+                    title={t.pointNames}
+                    className="w-28 h-6 px-1.5 text-xs font-bold rounded-md border border-slate-200 bg-slate-50 text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                )
+              )}
+            </div>
+          )}
 
           {/* Segment / Polyline endpoints & ray/line toggles */}
           {singleLinear && linearExt && (

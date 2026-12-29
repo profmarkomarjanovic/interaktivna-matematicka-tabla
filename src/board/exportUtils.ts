@@ -1,7 +1,20 @@
 import { formatSrNumber } from '../i18n';
 import { getSegmentExtensions } from './geometry';
+import {
+  createLabelPlacementContext,
+  getSegmentEndpointPreferredAngles,
+  getVertexPreferredAngles,
+} from './labelPlacement';
 import { renderBackground, renderBoardObjects } from './renderer';
-import { ArrowHeadStyle, BackgroundType, BoardObject, BoardPage, Camera, PX_PER_CM } from './types';
+import {
+  ArrowHeadStyle,
+  BackgroundType,
+  BoardObject,
+  BoardPage,
+  Camera,
+  PointLabelEntry,
+  PX_PER_CM,
+} from './types';
 
 function triggerDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -93,12 +106,24 @@ function escapeXml(str: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function approxPointLabelWidth(entry: PointLabelEntry): number {
+  return Math.max(10, entry.label.length * 10 + (entry.subIndex ? entry.subIndex.length * 6.5 : 0));
+}
+
+function svgPointLabel(entry: PointLabelEntry, x: number, y: number, color: string): string {
+  const subPart = entry.subIndex
+    ? `<tspan dy="4" font-size="10.5">${escapeXml(entry.subIndex)}</tspan>`
+    : '';
+  return `<text x="${x.toFixed(2)}" y="${y.toFixed(2)}" fill="${color}" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle" dominant-baseline="central">${escapeXml(entry.label)}${subPart}</text>`;
+}
+
 export function buildPageSvgString(
   objects: BoardObject[],
   camera: Camera,
   width: number,
   height: number
 ): string {
+  const placement = createLabelPlacementContext(objects);
   const parts: string[] = [];
   parts.push(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`
@@ -120,12 +145,14 @@ export function buildPageSvgString(
         `<circle cx="${obj.x}" cy="${obj.y}" r="${obj.radius ?? 4.5}" fill="${obj.color}" />`
       );
       if (obj.label) {
-        const subPart = obj.subIndex
-          ? `<tspan dy="4" font-size="10.5">${escapeXml(obj.subIndex)}</tspan>`
-          : '';
-        parts.push(
-          `<text x="${obj.x + 8}" y="${obj.y - 8}" fill="${obj.color}" font-family="sans-serif" font-size="15" font-weight="bold">${escapeXml(obj.label)}${subPart}</text>`
+        const entry: PointLabelEntry = { label: obj.label, subIndex: obj.subIndex };
+        const pos = placement.placePointLabel(
+          { x: obj.x, y: obj.y },
+          approxPointLabelWidth(entry),
+          15,
+          { minRadius: (obj.radius ?? 4.5) + 10 }
         );
+        parts.push(svgPointLabel(entry, pos.x, pos.y, obj.color));
       }
     } else if (obj.type === 'segment') {
       const dx = obj.x2 - obj.x1;
@@ -186,30 +213,54 @@ export function buildPageSvgString(
           parts.push(svgArrowTip(obj.x2, obj.y2, angle, arrowSize, endArrowStyle, obj.color, obj.width));
         }
       }
-      if (obj.showLength) {
+      if (obj.showEndpointLabels && obj.endpointLabels && obj.endpointLabels.length > 0) {
+        const dotR = obj.showEndpoints ? Math.max(3.5, obj.width * 1.35) : 3;
+        const p1 = { x: obj.x1, y: obj.y1 };
+        const p2 = { x: obj.x2, y: obj.y2 };
+        if (obj.endpointLabels[0]?.label) {
+          const pos1 = placement.placePointLabel(p1, approxPointLabelWidth(obj.endpointLabels[0]), 15, {
+            preferredAngles: getSegmentEndpointPreferredAngles(p1, p2, extendStart),
+            minRadius: dotR + 11,
+          });
+          parts.push(svgPointLabel(obj.endpointLabels[0], pos1.x, pos1.y, obj.color));
+        }
+        if (obj.endpointLabels[1]?.label) {
+          const pos2 = placement.placePointLabel(p2, approxPointLabelWidth(obj.endpointLabels[1]), 15, {
+            preferredAngles: getSegmentEndpointPreferredAngles(p2, p1, extendEnd),
+            minRadius: dotR + 11,
+          });
+          parts.push(svgPointLabel(obj.endpointLabels[1], pos2.x, pos2.y, obj.color));
+        }
+      }
+      if (obj.showLength && len > 1) {
         const cmVal = formatSrNumber(len / PX_PER_CM, 1);
-        const mx = (obj.x1 + obj.x2) / 2;
-        const my = (obj.y1 + obj.y2) / 2 - 12;
+        const text = `${cmVal} cm`;
+        const pos = placement.placeEdgeLabel({ x: obj.x1, y: obj.y1 }, { x: obj.x2, y: obj.y2 }, text.length * 7.5, 14, {
+          offset: Math.max(16, obj.width / 2 + 13),
+          preferredSide: 1,
+        });
         parts.push(
-          `<text x="${mx}" y="${my}" fill="${obj.color}" font-family="sans-serif" font-size="13" text-anchor="middle">${cmVal} cm</text>`
+          `<text x="${pos.x.toFixed(2)}" y="${pos.y.toFixed(2)}" fill="${obj.color}" font-family="sans-serif" font-size="13" text-anchor="middle" dominant-baseline="central">${text}</text>`
         );
       }
       if (obj.kind === 'arrow' && obj.showVectorLabel && obj.vectorLabel && len > 1) {
-        const mx = (obj.x1 + obj.x2) / 2;
-        const my = (obj.y1 + obj.y2) / 2;
-        const nx = -dy / len;
         const ny = dx / len;
-        const side = obj.showLength ? -1 : ny <= 0 ? 1 : -1;
-        const lx = mx + nx * 20 * side;
-        const ly = my + ny * 20 * side;
+        const preferredSide: 1 | -1 = obj.showLength ? -1 : ny <= 0 ? 1 : -1;
+        const approxW = Math.max(10, obj.vectorLabel.trim().length * 9.5 + (obj.vectorSubIndex?.trim().length ?? 0) * 6);
+        const pos = placement.placeEdgeLabel({ x: obj.x1, y: obj.y1 }, { x: obj.x2, y: obj.y2 }, approxW, 22, {
+          offset: Math.max(20, obj.width / 2 + 16),
+          preferredSide,
+        });
+        const lx = pos.x;
+        const ly = pos.y;
         const base = escapeXml(obj.vectorLabel.trim());
         const sub = obj.vectorSubIndex ? `<tspan dy="4" font-size="11" font-style="normal">${escapeXml(obj.vectorSubIndex.trim())}</tspan>` : '';
-        const approxW = Math.max(10, obj.vectorLabel.trim().length * 9.5);
+        const arrowW = Math.max(10, obj.vectorLabel.trim().length * 9.5);
         parts.push(
           `<text x="${lx.toFixed(2)}" y="${ly.toFixed(2)}" fill="${obj.color}" font-family="serif" font-style="italic" font-weight="bold" font-size="16" text-anchor="middle" dominant-baseline="central">${base}${sub}</text>`
         );
-        const ax1 = lx - approxW / 2 - 1;
-        const ax2 = lx + approxW / 2 + 2;
+        const ax1 = lx - arrowW / 2 - 1;
+        const ax2 = lx + arrowW / 2 + 2;
         const ay = ly - 11.5;
         parts.push(
           `<path d="M ${ax1.toFixed(2)} ${ay.toFixed(2)} L ${ax2.toFixed(2)} ${ay.toFixed(2)} M ${(ax2 - 3.5).toFixed(2)} ${(ay - 2.6).toFixed(2)} L ${ax2.toFixed(2)} ${ay.toFixed(2)} L ${(ax2 - 3.5).toFixed(2)} ${(ay + 2.6).toFixed(2)}" fill="none" stroke="${obj.color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />`
@@ -226,6 +277,19 @@ export function buildPageSvgString(
         const dotR = Math.max(3.5, obj.width * 1.35);
         for (const p of obj.points) {
           parts.push(`<circle cx="${p.x}" cy="${p.y}" r="${dotR}" fill="${obj.color}" />`);
+        }
+      }
+      if (obj.showEndpointLabels && obj.endpointLabels && obj.endpointLabels.length > 0) {
+        const dotR = obj.showEndpoints ? Math.max(3.5, obj.width * 1.35) : 3;
+        for (let i = 0; i < obj.points.length; i++) {
+          const entry = obj.endpointLabels[i];
+          if (!entry?.label) continue;
+          const pos = placement.placePointLabel(obj.points[i], approxPointLabelWidth(entry), 15, {
+            preferredAngles: getVertexPreferredAngles(obj.points, i, Boolean(obj.closed)),
+            polygonPoints: obj.closed ? obj.points : undefined,
+            minRadius: dotR + 12,
+          });
+          parts.push(svgPointLabel(entry, pos.x, pos.y, obj.color));
         }
       }
     } else if (obj.type === 'circle') {
@@ -245,6 +309,25 @@ export function buildPageSvgString(
       parts.push(
         `<polygon points="${pts}" fill="${obj.fillColor ?? 'none'}" stroke="${obj.color}" stroke-width="${obj.width}"${dash} />`
       );
+      if (obj.showEndpoints) {
+        const dotR = Math.max(3.5, obj.width * 1.35);
+        for (const p of obj.points) {
+          parts.push(`<circle cx="${p.x}" cy="${p.y}" r="${dotR}" fill="${obj.color}" />`);
+        }
+      }
+      if (obj.showEndpointLabels && obj.vertexLabels && obj.vertexLabels.length > 0) {
+        const dotR = obj.showEndpoints ? Math.max(3.5, obj.width * 1.35) : 3;
+        for (let i = 0; i < obj.points.length; i++) {
+          const entry = obj.vertexLabels[i];
+          if (!entry?.label) continue;
+          const pos = placement.placePointLabel(obj.points[i], approxPointLabelWidth(entry), 15, {
+            preferredAngles: getVertexPreferredAngles(obj.points, i, true),
+            polygonPoints: obj.points,
+            minRadius: dotR + 12,
+          });
+          parts.push(svgPointLabel(entry, pos.x, pos.y, obj.color));
+        }
+      }
     } else if (obj.type === 'text') {
       const ff = escapeXml(obj.fontFamily ?? 'sans-serif');
       const fw = obj.fontWeight ?? 'normal';

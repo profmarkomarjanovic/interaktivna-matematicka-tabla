@@ -58,6 +58,11 @@ export interface BaseBoardObject {
   eraseStrokes?: EraseStroke[];
 }
 
+export interface PointLabelEntry {
+  label: string;
+  subIndex?: string;
+}
+
 export interface PointObj extends BaseBoardObject {
   type: 'point';
   x: number;
@@ -81,6 +86,8 @@ export interface SegmentObj extends BaseBoardObject {
   kind: 'segment' | 'ray' | 'line' | 'arrow';
   showLength?: boolean;
   showEndpoints?: boolean;
+  showEndpointLabels?: boolean;
+  endpointLabels?: PointLabelEntry[];
   extendStart?: boolean;
   extendEnd?: boolean;
   tickMarks?: 0 | 1 | 2 | 3;
@@ -95,6 +102,8 @@ export interface PolylineObj extends BaseBoardObject {
   type: 'polyline';
   points: Vec2[];
   showEndpoints?: boolean;
+  showEndpointLabels?: boolean;
+  endpointLabels?: PointLabelEntry[];
   showLength?: boolean;
   extendStart?: boolean;
   extendEnd?: boolean;
@@ -147,6 +156,9 @@ export interface PolygonObj extends BaseBoardObject {
   type: 'polygon';
   points: Vec2[];
   fillColor?: string;
+  showEndpoints?: boolean;
+  showEndpointLabels?: boolean;
+  vertexLabels?: PointLabelEntry[];
 }
 
 export interface DimensionObj extends BaseBoardObject {

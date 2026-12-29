@@ -87,6 +87,7 @@ import { eraseFromObjects } from './board/eraser';
 import {
   DEFAULT_POINT_NAMING_CONFIG,
   formatPointDisplay,
+  allocatePointLabels,
   getNextPointLabel,
   PointNamingConfig,
   sanitizeBaseLetter,
@@ -253,6 +254,7 @@ export function App() {
   const [fillShape, setFillShape] = useState<boolean>(false);
   const [showMeasure, setShowMeasure] = useState<boolean>(true);
   const [showSegmentEndpoints, setShowSegmentEndpoints] = useState<boolean>(true);
+  const [showObjectPointNames, setShowObjectPointNames] = useState<boolean>(false);
   const [segmentDrawKind, setSegmentDrawKind] = useState<'segment' | 'ray' | 'line'>('segment');
   const [arrowStartHead, setArrowStartHead] = useState<ArrowHeadStyle>('none');
   const [arrowEndHead, setArrowEndHead] = useState<ArrowHeadStyle>('triangle');
@@ -593,6 +595,9 @@ export function App() {
 
   const closePolygon = useCallback(() => {
     if (polygonPts.length >= 3) {
+      const vertexLabels = showObjectPointNames
+        ? allocatePointLabels(currentPage.objects, pointNamingConfig, polygonPts.length)
+        : undefined;
       const poly: BoardObject = {
         id: `poly-${Date.now()}`,
         type: 'polygon',
@@ -601,11 +606,13 @@ export function App() {
         width: lineWidth,
         dashed,
         fillColor: fillShape ? `${color}22` : undefined,
+        showEndpoints: showSegmentEndpoints,
+        ...(showObjectPointNames ? { showEndpointLabels: true, vertexLabels } : {}),
       };
       commitObjects([...currentPage.objects, poly], t.polygon);
     }
     setPolygonPts([]);
-  }, [polygonPts, color, lineWidth, dashed, fillShape, currentPage.objects, commitObjects, t.polygon]);
+  }, [polygonPts, color, lineWidth, dashed, fillShape, showSegmentEndpoints, showObjectPointNames, pointNamingConfig, currentPage.objects, commitObjects, t.polygon]);
 
   // Keyboard shortcuts & Pointer-first typing
   useEffect(() => {
@@ -1344,6 +1351,10 @@ export function App() {
         kind === 'arrow' && arrowShowVectorLabel
           ? getNextVectorLabel(currentPage.objects, vectorNamingConfig)
           : null;
+      const endpointLabels =
+        kind !== 'arrow' && showObjectPointNames
+          ? allocatePointLabels(currentPage.objects, pointNamingConfig, 2)
+          : undefined;
       setDraftObject({
         id: 'draft',
         type: 'segment',
@@ -1357,6 +1368,9 @@ export function App() {
         dashed,
         showLength: showMeasure && kind === 'segment',
         showEndpoints: (kind === 'segment' || kind === 'ray') ? showSegmentEndpoints : false,
+        ...(kind !== 'arrow' && showObjectPointNames
+          ? { showEndpointLabels: true, endpointLabels }
+          : {}),
         extendStart: kind === 'line',
         extendEnd: kind === 'ray' || kind === 'line',
         tickMarks,
@@ -1426,6 +1440,9 @@ export function App() {
         showDegrees: true,
       });
     } else if (tool === 'polygon' && polygonMode === 'regular') {
+      const vertexLabels = showObjectPointNames
+        ? allocatePointLabels(currentPage.objects, pointNamingConfig, polygonSides)
+        : undefined;
       setDraftObject({
         id: 'draft',
         type: 'polygon',
@@ -1434,6 +1451,8 @@ export function App() {
         width: lineWidth,
         dashed,
         fillColor: fillShape ? `${color}22` : undefined,
+        showEndpoints: showSegmentEndpoints,
+        ...(showObjectPointNames ? { showEndpointLabels: true, vertexLabels } : {}),
       });
     } else if (tool === 'dimension') {
       setDraftObject({
@@ -2766,6 +2785,15 @@ export function App() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setShowObjectPointNames((s) => !s)}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+                    showObjectPointNames ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {t.showPointNames}
+                </button>
+                <button
+                  type="button"
                   onClick={() => setTickMarks((prev) => ((prev + 1) % 4) as 0 | 1 | 2 | 3)}
                   className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition ${
                     tickMarks > 0 ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-600'
@@ -3251,10 +3279,67 @@ export function App() {
                 const set = new Set(selectedIds);
                 commitObjects(
                   currentPage.objects.map((o) =>
-                    set.has(o.id) && (o.type === 'segment' || o.type === 'polyline')
+                    set.has(o.id) &&
+                    (o.type === 'segment' || o.type === 'polyline' || o.type === 'polygon')
                       ? { ...o, showEndpoints: !o.showEndpoints }
                       : o
                   )
+                );
+              }}
+              onTogglePointNames={() => {
+                const set = new Set(selectedIds);
+                commitObjects(
+                  currentPage.objects.map((o) => {
+                    if (!set.has(o.id)) return o;
+                    if (o.type === 'segment') {
+                      const nextShow = !o.showEndpointLabels;
+                      const endpointLabels =
+                        nextShow && (!o.endpointLabels || o.endpointLabels.length === 0)
+                          ? allocatePointLabels(currentPage.objects, pointNamingConfig, 2)
+                          : o.endpointLabels;
+                      return { ...o, showEndpointLabels: nextShow, endpointLabels };
+                    }
+                    if (o.type === 'polyline') {
+                      const nextShow = !o.showEndpointLabels;
+                      const endpointLabels =
+                        nextShow && (!o.endpointLabels || o.endpointLabels.length === 0)
+                          ? allocatePointLabels(
+                              currentPage.objects,
+                              pointNamingConfig,
+                              o.points.length
+                            )
+                          : o.endpointLabels;
+                      return { ...o, showEndpointLabels: nextShow, endpointLabels };
+                    }
+                    if (o.type === 'polygon') {
+                      const nextShow = !o.showEndpointLabels;
+                      const vertexLabels =
+                        nextShow && (!o.vertexLabels || o.vertexLabels.length === 0)
+                          ? allocatePointLabels(
+                              currentPage.objects,
+                              pointNamingConfig,
+                              o.points.length
+                            )
+                          : o.vertexLabels;
+                      return { ...o, showEndpointLabels: nextShow, vertexLabels };
+                    }
+                    return o;
+                  })
+                );
+              }}
+              onUpdatePointNames={(entries) => {
+                const set = new Set(selectedIds);
+                commitObjects(
+                  currentPage.objects.map((o) => {
+                    if (!set.has(o.id)) return o;
+                    if (o.type === 'segment' || o.type === 'polyline') {
+                      return { ...o, showEndpointLabels: true, endpointLabels: entries };
+                    }
+                    if (o.type === 'polygon') {
+                      return { ...o, showEndpointLabels: true, vertexLabels: entries };
+                    }
+                    return o;
+                  })
                 );
               }}
               onToggleExtendStart={() => {

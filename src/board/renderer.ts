@@ -12,12 +12,19 @@ import {
   BackgroundType,
   BoardObject,
   Camera,
+  PointLabelEntry,
   PX_PER_CM,
   PX_PER_MM,
   SegmentObj,
   SnapResult,
   Vec2,
 } from './types';
+import {
+  createLabelPlacementContext,
+  getSegmentEndpointPreferredAngles,
+  getVertexPreferredAngles,
+  LabelPlacementContext,
+} from './labelPlacement';
 
 const imageCache = new Map<string, HTMLImageElement>();
 
@@ -312,13 +319,58 @@ function getEraseScratchCanvas(width: number, height: number): HTMLCanvasElement
   return eraseScratchCanvas;
 }
 
+function measurePointLabelWidth(ctx: CanvasRenderingContext2D, entry: PointLabelEntry): number {
+  ctx.save();
+  ctx.font = 'bold 15px Inter, sans-serif';
+  let w = ctx.measureText(entry.label).width;
+  if (entry.subIndex) {
+    ctx.font = 'bold 10.5px Inter, sans-serif';
+    w += ctx.measureText(entry.subIndex).width + 0.5;
+  }
+  ctx.restore();
+  return w;
+}
+
+function drawPointLabelAt(
+  ctx: CanvasRenderingContext2D,
+  entry: PointLabelEntry,
+  cx: number,
+  cy: number,
+  color: string
+) {
+  if (!entry.label) return;
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.fillStyle = color;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+
+  ctx.font = 'bold 15px Inter, sans-serif';
+  const baseW = ctx.measureText(entry.label).width;
+  let subW = 0;
+  if (entry.subIndex) {
+    ctx.font = 'bold 10.5px Inter, sans-serif';
+    subW = ctx.measureText(entry.subIndex).width + 0.5;
+  }
+
+  const startX = cx - (baseW + subW) / 2;
+  ctx.font = 'bold 15px Inter, sans-serif';
+  ctx.fillText(entry.label, startX, cy);
+  if (entry.subIndex) {
+    ctx.font = 'bold 10.5px Inter, sans-serif';
+    ctx.fillText(entry.subIndex, startX + baseW + 0.5, cy + 4);
+  }
+  ctx.restore();
+}
+
 function renderSingleBoardObject(
   ctx: CanvasRenderingContext2D,
   obj: BoardObject,
   cam: Camera,
   selectedSet: Set<string>,
   onImageLoad?: () => void,
-  isErasing = false
+  isErasing = false,
+  placement?: LabelPlacementContext
 ) {
   ctx.save();
   ctx.globalAlpha = isErasing ? 0.28 : obj.opacity ?? 1;
@@ -365,13 +417,12 @@ function renderSingleBoardObject(
       ctx.arc(obj.x, obj.y, r, 0, Math.PI * 2);
       ctx.fill();
       if (obj.label) {
-        ctx.font = 'bold 15px Inter, sans-serif';
-        ctx.fillText(obj.label, obj.x + 8, obj.y - 8);
-        if (obj.subIndex) {
-          const labelWidth = ctx.measureText(obj.label).width;
-          ctx.font = 'bold 10.5px Inter, sans-serif';
-          ctx.fillText(obj.subIndex, obj.x + 8 + labelWidth + 0.5, obj.y - 4);
-        }
+        const entry: PointLabelEntry = { label: obj.label, subIndex: obj.subIndex };
+        const w = measurePointLabelWidth(ctx, entry);
+        const pos = placement
+          ? placement.placePointLabel({ x: obj.x, y: obj.y }, w, 15, { minRadius: r + 10 })
+          : { x: obj.x + 12, y: obj.y - 12 };
+        drawPointLabelAt(ctx, entry, pos.x, pos.y, obj.color);
       }
     } else if (obj.type === 'segment') {
       const dx = obj.x2 - obj.x1;
@@ -466,27 +517,73 @@ function renderSingleBoardObject(
         }
       }
 
+      if (obj.showEndpointLabels && obj.endpointLabels && obj.endpointLabels.length > 0) {
+        const dotR = obj.showEndpoints ? Math.max(3.5, obj.width * 1.35) : 3;
+        const p1 = { x: obj.x1, y: obj.y1 };
+        const p2 = { x: obj.x2, y: obj.y2 };
+        if (obj.endpointLabels[0]?.label) {
+          const w1 = measurePointLabelWidth(ctx, obj.endpointLabels[0]);
+          const pos1 = placement
+            ? placement.placePointLabel(p1, w1, 15, {
+                preferredAngles: getSegmentEndpointPreferredAngles(p1, p2, extendStart),
+                minRadius: dotR + 11,
+              })
+            : { x: p1.x - 14, y: p1.y - 12 };
+          drawPointLabelAt(ctx, obj.endpointLabels[0], pos1.x, pos1.y, obj.color);
+        }
+        if (obj.endpointLabels[1]?.label) {
+          const w2 = measurePointLabelWidth(ctx, obj.endpointLabels[1]);
+          const pos2 = placement
+            ? placement.placePointLabel(p2, w2, 15, {
+                preferredAngles: getSegmentEndpointPreferredAngles(p2, p1, extendEnd),
+                minRadius: dotR + 11,
+              })
+            : { x: p2.x + 14, y: p2.y - 12 };
+          drawPointLabelAt(ctx, obj.endpointLabels[1], pos2.x, pos2.y, obj.color);
+        }
+      }
+
       if (obj.showLength && len > 1) {
-        const mx = (obj.x1 + obj.x2) / 2;
-        const my = (obj.y1 + obj.y2) / 2;
-        const nx = -dy / len;
-        const ny = dx / len;
         const cmVal = formatSrNumber(len / PX_PER_CM, 1);
+        const text = `${cmVal} cm`;
         ctx.font = '600 13px Inter, sans-serif';
+        const tw = ctx.measureText(text).width;
+        const pos = placement
+          ? placement.placeEdgeLabel({ x: obj.x1, y: obj.y1 }, { x: obj.x2, y: obj.y2 }, tw, 14, {
+              offset: Math.max(16, obj.width / 2 + 13),
+              preferredSide: 1,
+            })
+          : {
+              x: (obj.x1 + obj.x2) / 2 + (-dy / len) * 16,
+              y: (obj.y1 + obj.y2) / 2 + (dx / len) * 16,
+            };
         ctx.fillStyle = obj.color;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(`${cmVal} cm`, mx + nx * 16, my + ny * 16);
+        ctx.fillText(text, pos.x, pos.y);
       }
 
       if (obj.kind === 'arrow' && obj.showVectorLabel && obj.vectorLabel && len > 1) {
-        const mx = (obj.x1 + obj.x2) / 2;
-        const my = (obj.y1 + obj.y2) / 2;
-        const nx = -dy / len;
         const ny = dx / len;
-        // Place vector notation on the opposite normal side of showLength (or above when ny < 0)
-        const side = obj.showLength ? -1 : ny <= 0 ? 1 : -1;
-        drawVectorNotation(ctx, obj, mx + nx * 20 * side, my + ny * 20 * side);
+        const preferredSide: 1 | -1 = obj.showLength ? -1 : ny <= 0 ? 1 : -1;
+        ctx.save();
+        ctx.font = 'italic bold 16px Inter, Georgia, serif';
+        let vw = ctx.measureText(obj.vectorLabel.trim()).width;
+        if (obj.vectorSubIndex?.trim()) {
+          ctx.font = 'bold 11px Inter, sans-serif';
+          vw += ctx.measureText(obj.vectorSubIndex.trim()).width + 1;
+        }
+        ctx.restore();
+        const pos = placement
+          ? placement.placeEdgeLabel({ x: obj.x1, y: obj.y1 }, { x: obj.x2, y: obj.y2 }, vw, 22, {
+              offset: Math.max(20, obj.width / 2 + 16),
+              preferredSide,
+            })
+          : {
+              x: (obj.x1 + obj.x2) / 2 + (-dy / len) * 20 * preferredSide,
+              y: (obj.y1 + obj.y2) / 2 + (dx / len) * 20 * preferredSide,
+            };
+        drawVectorNotation(ctx, obj, pos.x, pos.y);
       }
     } else if (obj.type === 'circle') {
       ctx.beginPath();
@@ -507,8 +604,15 @@ function renderSingleBoardObject(
 
       if (obj.showRadius) {
         const rCm = formatSrNumber(obj.r / PX_PER_CM, 1);
+        const text = `r = ${rCm} cm`;
         ctx.font = '600 13px Inter, sans-serif';
-        ctx.fillText(`r = ${rCm} cm`, obj.cx + obj.r * 0.4, obj.cy - 8);
+        const tw = ctx.measureText(text).width;
+        const pos = placement
+          ? placement.placeCircleRadiusLabel(obj.cx, obj.cy, obj.r, tw, 14)
+          : { x: obj.cx + obj.r * 0.4, y: obj.cy - 8 };
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, pos.x, pos.y);
       }
     } else if (obj.type === 'ellipse') {
       ctx.save();
@@ -556,10 +660,16 @@ function renderSingleBoardObject(
       if (obj.showDimensions && obj.w > 8 && obj.h > 8) {
         const wCm = formatSrNumber(obj.w / PX_PER_CM, 1);
         const hCm = formatSrNumber(obj.h / PX_PER_CM, 1);
+        const text = `${wCm} × ${hCm} cm`;
         ctx.font = '600 12px Inter, sans-serif';
+        const tw = ctx.measureText(text).width;
+        const pos = placement
+          ? placement.placeRectLabel(obj, tw, 14)
+          : { x: cx, y: obj.y - 10 };
         ctx.fillStyle = obj.color;
         ctx.textAlign = 'center';
-        ctx.fillText(`${wCm} × ${hCm} cm`, cx, obj.y - 10);
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, pos.x, pos.y);
       }
     } else if (obj.type === 'angle') {
       const armLen = obj.r * 1.35;
@@ -584,15 +694,19 @@ function renderSingleBoardObject(
         const midAng = ccw
           ? obj.startAngle - (Math.PI * 2 - diff) / 2
           : obj.startAngle + diff / 2;
+        const text = `${deg}°`;
         ctx.font = 'bold 13px Inter, sans-serif';
+        const tw = ctx.measureText(text).width;
+        const pos = placement
+          ? placement.placeAngleLabel(obj, midAng, tw, 14)
+          : {
+              x: obj.cx + Math.cos(midAng) * (obj.r + 16),
+              y: obj.cy + Math.sin(midAng) * (obj.r + 16),
+            };
         ctx.fillStyle = obj.color;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(
-          `${deg}°`,
-          obj.cx + Math.cos(midAng) * (obj.r + 16),
-          obj.cy + Math.sin(midAng) * (obj.r + 16)
-        );
+        ctx.fillText(text, pos.x, pos.y);
       }
     } else if (obj.type === 'polygon') {
       if (obj.points.length >= 2) {
@@ -607,6 +721,35 @@ function renderSingleBoardObject(
           ctx.fill();
         }
         ctx.stroke();
+
+        if (obj.showEndpoints) {
+          const dotR = Math.max(3.5, obj.width * 1.35);
+          ctx.save();
+          ctx.fillStyle = obj.color;
+          for (const p of obj.points) {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, dotR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        if (obj.showEndpointLabels && obj.vertexLabels && obj.vertexLabels.length > 0) {
+          const dotR = obj.showEndpoints ? Math.max(3.5, obj.width * 1.35) : 3;
+          for (let i = 0; i < obj.points.length; i++) {
+            const entry = obj.vertexLabels[i];
+            if (!entry?.label) continue;
+            const w = measurePointLabelWidth(ctx, entry);
+            const pos = placement
+              ? placement.placePointLabel(obj.points[i], w, 15, {
+                  preferredAngles: getVertexPreferredAngles(obj.points, i, true),
+                  polygonPoints: obj.points,
+                  minRadius: dotR + 12,
+                })
+              : { x: obj.points[i].x + 12, y: obj.points[i].y - 12 };
+            drawPointLabelAt(ctx, entry, pos.x, pos.y, obj.color);
+          }
+        }
       }
     } else if (obj.type === 'polyline') {
       if (obj.points.length >= 2) {
@@ -659,6 +802,23 @@ function renderSingleBoardObject(
           ctx.restore();
         }
 
+        if (obj.showEndpointLabels && obj.endpointLabels && obj.endpointLabels.length > 0) {
+          const dotR = obj.showEndpoints ? Math.max(3.5, obj.width * 1.35) : 3;
+          for (let i = 0; i < pts.length; i++) {
+            const entry = obj.endpointLabels[i];
+            if (!entry?.label) continue;
+            const w = measurePointLabelWidth(ctx, entry);
+            const pos = placement
+              ? placement.placePointLabel(pts[i], w, 15, {
+                  preferredAngles: getVertexPreferredAngles(pts, i, Boolean(obj.closed)),
+                  polygonPoints: obj.closed ? pts : undefined,
+                  minRadius: dotR + 12,
+                })
+              : { x: pts[i].x + 12, y: pts[i].y - 12 };
+            drawPointLabelAt(ctx, entry, pos.x, pos.y, obj.color);
+          }
+        }
+
         if (obj.showLength) {
           const count = obj.closed ? pts.length : pts.length - 1;
           ctx.font = '600 13px Inter, sans-serif';
@@ -672,11 +832,18 @@ function renderSingleBoardObject(
             const dy = b.y - a.y;
             const len = Math.hypot(dx, dy);
             if (len > 10) {
-              const mx = (a.x + b.x) / 2;
-              const my = (a.y + b.y) / 2;
-              const nx = -dy / len;
-              const ny = dx / len;
-              ctx.fillText(`${formatSrNumber(len / PX_PER_CM, 1)} cm`, mx + nx * 16, my + ny * 16);
+              const text = `${formatSrNumber(len / PX_PER_CM, 1)} cm`;
+              const tw = ctx.measureText(text).width;
+              const pos = placement
+                ? placement.placeEdgeLabel(a, b, tw, 14, {
+                    offset: Math.max(16, obj.width / 2 + 13),
+                    polygonPoints: obj.closed ? pts : undefined,
+                  })
+                : {
+                    x: (a.x + b.x) / 2 + (-dy / len) * 16,
+                    y: (a.y + b.y) / 2 + (dx / len) * 16,
+                  };
+              ctx.fillText(text, pos.x, pos.y);
             }
           }
         }
@@ -759,6 +926,7 @@ export function renderBoardObjects(
   const selectedSet = new Set<string>(
     Array.isArray(selectedIds) ? selectedIds : selectedIds ? [selectedIds] : []
   );
+  const placement = createLabelPlacementContext(objects);
 
   ctx.save();
   ctx.translate(cam.x, cam.y);
@@ -776,7 +944,7 @@ export function renderBoardObjects(
         offCtx.clearRect(0, 0, scratch.width, scratch.height);
         offCtx.setTransform(ctx.getTransform());
 
-        renderSingleBoardObject(offCtx, obj, cam, selectedSet, onImageLoad, isErasing);
+        renderSingleBoardObject(offCtx, obj, cam, selectedSet, onImageLoad, isErasing, placement);
 
         offCtx.save();
         offCtx.globalCompositeOperation = 'destination-out';
@@ -811,7 +979,7 @@ export function renderBoardObjects(
       }
     }
 
-    renderSingleBoardObject(ctx, obj, cam, selectedSet, onImageLoad, isErasing);
+    renderSingleBoardObject(ctx, obj, cam, selectedSet, onImageLoad, isErasing, placement);
   }
 
   ctx.restore();
