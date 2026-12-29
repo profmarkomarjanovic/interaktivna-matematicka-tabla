@@ -438,10 +438,17 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
                         ? (singleLabeledShape.vertexLabels ?? [])
                         : (singleLabeledShape.endpointLabels ?? []);
 
+                    const existingBases = Array.from(
+                      { length: count },
+                      (_, i) => currentEntries[i]?.label || String.fromCharCode(65 + (i % 26))
+                    );
+                    const hasDuplicateBases = new Set(existingBases).size < count;
+                    const distinctBases = hasDuplicateBases
+                      ? Array.from({ length: count }, (_, i) => String.fromCharCode(65 + (i % 26)))
+                      : existingBases;
+
                     const applyLetters = () => {
-                      const next: PointLabelEntry[] = Array.from({ length: count }, (_, i) => ({
-                        label: currentEntries[i]?.label || String.fromCharCode(65 + (i % 26)),
-                      }));
+                      const next: PointLabelEntry[] = distinctBases.map((label) => ({ label }));
                       onUpdatePointNames(next);
                       setPointIndexPickerOpen(false);
                     };
@@ -457,8 +464,8 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
 
                     const applyFixedIndex = (idx: string) => {
                       const cleanIdx = sanitizeSubIndex(idx) || '1';
-                      const next: PointLabelEntry[] = Array.from({ length: count }, (_, i) => ({
-                        label: currentEntries[i]?.label || String.fromCharCode(65 + (i % 26)),
+                      const next: PointLabelEntry[] = distinctBases.map((label) => ({
+                        label,
                         subIndex: cleanIdx,
                       }));
                       onUpdatePointNames(next);
