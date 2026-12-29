@@ -1,6 +1,6 @@
 import { ToolType } from './types';
 
-export type PenButtonAction = 'radial-empty' | 'radial-always' | 'pan';
+export type PenButtonAction = 'radial-empty' | 'radial-always' | 'pan' | 'eraser';
 
 export type ShortcutActionId =
   | 'radial-menu'
@@ -21,6 +21,7 @@ export type ShortcutActionId =
 export interface ShortcutSettings {
   bindings: Record<ShortcutActionId, string>;
   penButtonAction: PenButtonAction;
+  eraserHoldKey: string;
 }
 
 export const DEFAULT_SHORTCUT_BINDINGS: Record<ShortcutActionId, string> = {
@@ -43,6 +44,7 @@ export const DEFAULT_SHORTCUT_BINDINGS: Record<ShortcutActionId, string> = {
 export const DEFAULT_SHORTCUT_SETTINGS: ShortcutSettings = {
   bindings: { ...DEFAULT_SHORTCUT_BINDINGS },
   penButtonAction: 'radial-empty',
+  eraserHoldKey: 'Control',
 };
 
 const STORAGE_KEY = 'interaktivna-tabla-shortcuts-v1';
@@ -53,6 +55,42 @@ function normalizeKeyName(key: string): string {
   if (key === ' ') return 'Space';
   if (key.length === 1) return key.toUpperCase();
   return key;
+}
+
+export function isModifierHoldKey(holdKey: string): boolean {
+  const k = holdKey.trim().toLowerCase();
+  return k === 'control' || k === 'ctrl' || k === 'shift' || k === 'alt' || k === 'meta';
+}
+
+export function normalizeHoldKeyFromEvent(e: { key: string; code?: string }): string | null {
+  if (!e.key || e.key === 'Escape' || e.key === 'Dead' || e.key === 'Unidentified') return null;
+  if (e.key === ' ') return 'Space';
+  if (e.key.length === 1) return e.key.toUpperCase();
+  return e.key;
+}
+
+export function matchesHoldKey(
+  e: { key: string; code?: string },
+  holdKey: string | undefined
+): boolean {
+  if (!holdKey) return false;
+  const target = holdKey.trim().toLowerCase();
+  if (!target) return false;
+  const pressed = (e.key === ' ' ? 'space' : e.key).toLowerCase();
+  if (target === 'ctrl' || target === 'control') {
+    return pressed === 'control';
+  }
+  if (target === 'space') {
+    return pressed === 'space' || e.code === 'Space';
+  }
+  return pressed === target;
+}
+
+export function formatHoldKeyLabel(holdKey: string | undefined): string {
+  if (!holdKey) return 'Isključeno';
+  const k = holdKey.trim();
+  if (k === 'Control') return 'Ctrl';
+  return k;
 }
 
 export function formatKeyEventToCombo(e: {
@@ -95,7 +133,13 @@ export function shortcutActionToTool(id: ShortcutActionId): ToolType | null {
 export function loadShortcutSettings(): ShortcutSettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { bindings: { ...DEFAULT_SHORTCUT_BINDINGS }, penButtonAction: 'radial-empty' };
+    if (!raw) {
+      return {
+        bindings: { ...DEFAULT_SHORTCUT_BINDINGS },
+        penButtonAction: 'radial-empty',
+        eraserHoldKey: DEFAULT_SHORTCUT_SETTINGS.eraserHoldKey,
+      };
+    }
     const parsed = JSON.parse(raw) as Partial<ShortcutSettings>;
     return {
       bindings: {
@@ -105,12 +149,21 @@ export function loadShortcutSettings(): ShortcutSettings {
       penButtonAction:
         parsed.penButtonAction === 'radial-always' ||
         parsed.penButtonAction === 'pan' ||
+        parsed.penButtonAction === 'eraser' ||
         parsed.penButtonAction === 'radial-empty'
           ? parsed.penButtonAction
           : 'radial-empty',
+      eraserHoldKey:
+        typeof parsed.eraserHoldKey === 'string'
+          ? parsed.eraserHoldKey
+          : DEFAULT_SHORTCUT_SETTINGS.eraserHoldKey,
     };
   } catch {
-    return { bindings: { ...DEFAULT_SHORTCUT_BINDINGS }, penButtonAction: 'radial-empty' };
+    return {
+      bindings: { ...DEFAULT_SHORTCUT_BINDINGS },
+      penButtonAction: 'radial-empty',
+      eraserHoldKey: DEFAULT_SHORTCUT_SETTINGS.eraserHoldKey,
+    };
   }
 }
 

@@ -38,6 +38,11 @@ export interface StrokePoint extends Vec2 {
   pressure?: number;
 }
 
+export interface EraseStroke {
+  points: Vec2[];
+  radius: number;
+}
+
 export interface BaseBoardObject {
   id: string;
   color: string;
@@ -51,6 +56,7 @@ export interface BaseBoardObject {
   rotation?: number; // radians
   groupId?: string;
   label?: string;
+  eraseStrokes?: EraseStroke[];
 }
 
 export interface PointObj extends BaseBoardObject {

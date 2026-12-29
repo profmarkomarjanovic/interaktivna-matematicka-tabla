@@ -182,33 +182,36 @@ function applyStrokeStyle(ctx: CanvasRenderingContext2D, obj: BoardObject) {
   }
 }
 
-export function renderBoardObjects(
+let eraseScratchCanvas: HTMLCanvasElement | null = null;
+
+function getEraseScratchCanvas(width: number, height: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (!eraseScratchCanvas) {
+    eraseScratchCanvas = document.createElement('canvas');
+  }
+  if (eraseScratchCanvas.width !== width || eraseScratchCanvas.height !== height) {
+    eraseScratchCanvas.width = Math.max(1, width);
+    eraseScratchCanvas.height = Math.max(1, height);
+  }
+  return eraseScratchCanvas;
+}
+
+function renderSingleBoardObject(
   ctx: CanvasRenderingContext2D,
-  objects: BoardObject[],
+  obj: BoardObject,
   cam: Camera,
-  selectedIds: string[] | string | null,
+  selectedSet: Set<string>,
   onImageLoad?: () => void,
-  erasingIds?: Set<string>
+  isErasing = false
 ) {
-  const selectedSet = new Set<string>(
-    Array.isArray(selectedIds) ? selectedIds : selectedIds ? [selectedIds] : []
-  );
-
   ctx.save();
-  ctx.translate(cam.x, cam.y);
-  ctx.scale(cam.zoom, cam.zoom);
-
-  for (const obj of objects) {
-    if (obj.visible === false) continue;
-    const isErasing = erasingIds?.has(obj.id) ?? false;
-    ctx.save();
-    ctx.globalAlpha = isErasing ? 0.28 : obj.opacity ?? 1;
-    ctx.strokeStyle = obj.color;
-    ctx.fillStyle = obj.color;
-    ctx.lineWidth = obj.width;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    applyStrokeStyle(ctx, obj);
+  ctx.globalAlpha = isErasing ? 0.28 : obj.opacity ?? 1;
+  ctx.strokeStyle = obj.color;
+  ctx.fillStyle = obj.color;
+  ctx.lineWidth = obj.width;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  applyStrokeStyle(ctx, obj);
 
     if (obj.type === 'freehand') {
       if (obj.points.length === 1) {
@@ -497,8 +500,110 @@ export function renderBoardObjects(
     }
 
     ctx.restore();
+}
+
+export function renderBoardObjects(
+  ctx: CanvasRenderingContext2D,
+  objects: BoardObject[],
+  cam: Camera,
+  selectedIds: string[] | string | null,
+  onImageLoad?: () => void,
+  erasingIds?: Set<string>
+) {
+  const selectedSet = new Set<string>(
+    Array.isArray(selectedIds) ? selectedIds : selectedIds ? [selectedIds] : []
+  );
+
+  ctx.save();
+  ctx.translate(cam.x, cam.y);
+  ctx.scale(cam.zoom, cam.zoom);
+
+  for (const obj of objects) {
+    if (obj.visible === false) continue;
+    const isErasing = erasingIds?.has(obj.id) ?? false;
+
+    if (obj.eraseStrokes && obj.eraseStrokes.length > 0 && ctx.canvas) {
+      const scratch = getEraseScratchCanvas(ctx.canvas.width, ctx.canvas.height);
+      const offCtx = scratch?.getContext('2d');
+      if (scratch && offCtx) {
+        offCtx.setTransform(1, 0, 0, 1, 0, 0);
+        offCtx.clearRect(0, 0, scratch.width, scratch.height);
+        offCtx.setTransform(ctx.getTransform());
+
+        renderSingleBoardObject(offCtx, obj, cam, selectedSet, onImageLoad, isErasing);
+
+        offCtx.save();
+        offCtx.globalCompositeOperation = 'destination-out';
+        offCtx.strokeStyle = '#000000';
+        offCtx.fillStyle = '#000000';
+        offCtx.lineCap = 'round';
+        offCtx.lineJoin = 'round';
+        offCtx.setLineDash([]);
+        for (const es of obj.eraseStrokes) {
+          if (es.points.length === 0) continue;
+          if (es.points.length === 1) {
+            offCtx.beginPath();
+            offCtx.arc(es.points[0].x, es.points[0].y, es.radius, 0, Math.PI * 2);
+            offCtx.fill();
+          } else {
+            offCtx.lineWidth = es.radius * 2;
+            offCtx.beginPath();
+            offCtx.moveTo(es.points[0].x, es.points[0].y);
+            for (let i = 1; i < es.points.length; i++) {
+              offCtx.lineTo(es.points[i].x, es.points[i].y);
+            }
+            offCtx.stroke();
+          }
+        }
+        offCtx.restore();
+
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(scratch, 0, 0);
+        ctx.restore();
+        continue;
+      }
+    }
+
+    renderSingleBoardObject(ctx, obj, cam, selectedSet, onImageLoad, isErasing);
   }
 
+  ctx.restore();
+}
+
+export function renderEraserCursor(
+  ctx: CanvasRenderingContext2D,
+  worldPt: Vec2,
+  eraserSizePx: number,
+  cam: Camera
+) {
+  const sx = worldPt.x * cam.zoom + cam.x;
+  const sy = worldPt.y * cam.zoom + cam.y;
+  const r = Math.max(3, eraserSizePx / 2);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(sx, sy, r, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.fill();
+
+  // White outer dashed ring for contrast on dark backgrounds
+  ctx.setLineDash([4, 4]);
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+  ctx.stroke();
+
+  // Dark inner dashed ring
+  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = '#0f172a';
+  ctx.stroke();
+
+  // Tiny center dot
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.arc(sx, sy, 1.5, 0, Math.PI * 2);
+  ctx.fillStyle = '#0f172a';
+  ctx.fill();
   ctx.restore();
 }
 

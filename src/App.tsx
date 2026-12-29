@@ -78,12 +78,14 @@ import {
   worldToScreen,
   zoomAtScreenPoint,
 } from './board/geometry';
+import { eraseFromObjects } from './board/eraser';
 import { isEditableElement, resolveKeyAction } from './board/keyboard';
 import {
   getBBoxHandles,
   HandleKind,
   renderBackground,
   renderBoardObjects,
+  renderEraserCursor,
   renderSelectionOverlay,
   renderSnapIndicator,
 } from './board/renderer';
@@ -108,7 +110,10 @@ import {
 import { formatSrNumber, ScriptType, translations } from './i18n';
 import { defaultMathRecognizer } from './services/mathRecognizer';
 import {
+  formatHoldKeyLabel,
+  isModifierHoldKey,
   loadShortcutSettings,
+  matchesHoldKey,
   saveShortcutSettings,
   ShortcutSettings,
 } from './board/shortcuts';
@@ -276,6 +281,7 @@ export function App() {
   const [alignmentGuides, setAlignmentGuides] = useState<AlignmentGuide[]>([]);
   const [marqueeRect, setMarqueeRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [isSpaceHeld, setIsSpaceHeld] = useState<boolean>(false);
+  const [isEraseHold, setIsEraseHold] = useState<boolean>(false);
   const [bgRemovalImageId, setBgRemovalImageId] = useState<string | null>(null);
   const [pasteToast, setPasteToast] = useState<{ message: string; imageId?: string } | null>(null);
   const pasteToastTimerRef = useRef<number | null>(null);
@@ -295,6 +301,13 @@ export function App() {
   const [canvasSize, setCanvasSize] = useState({ width: 1200, height: 800 });
   const isPanningRef = useRef<{ startScreen: Vec2; startCam: Camera } | null>(null);
   const isSpaceDownRef = useRef<boolean>(false);
+  const isEraseHoldRef = useRef<boolean>(false);
+  const eraseSessionRef = useRef<{
+    initialObjects: BoardObject[];
+    liveObjects: BoardObject[];
+    lastWorld: Vec2;
+    changed: boolean;
+  } | null>(null);
   const freehandPointsRef = useRef<StrokePoint[]>([]);
   const isDrawingRef = useRef<boolean>(false);
   const drawOriginRef = useRef<Vec2>({ x: 0, y: 0 });
@@ -561,6 +574,24 @@ export function App() {
         return;
       }
 
+      if (
+        !e.repeat &&
+        !inlineEditor &&
+        !showAbout &&
+        !showShortcuts &&
+        !isEditableElement(document.activeElement) &&
+        shortcutSettings.eraserHoldKey &&
+        matchesHoldKey(e, shortcutSettings.eraserHoldKey) &&
+        (isModifierHoldKey(shortcutSettings.eraserHoldKey) || tool === 'pen' || tool === 'eraser')
+      ) {
+        if (!isModifierHoldKey(shortcutSettings.eraserHoldKey)) {
+          e.preventDefault();
+        }
+        isEraseHoldRef.current = true;
+        setIsEraseHold(true);
+        return;
+      }
+
       const action = resolveKeyAction(e, {
         isEditingText: Boolean(inlineEditor),
         isModalOpen: showAbout || showShortcuts,
@@ -683,19 +714,34 @@ export function App() {
         isSpaceDownRef.current = false;
         setIsSpaceHeld(false);
       }
+      if (shortcutSettings.eraserHoldKey && matchesHoldKey(e, shortcutSettings.eraserHoldKey)) {
+        isEraseHoldRef.current = false;
+        setIsEraseHold(false);
+      }
+    };
+
+    const onBlur = () => {
+      isSpaceDownRef.current = false;
+      setIsSpaceHeld(false);
+      isEraseHoldRef.current = false;
+      setIsEraseHold(false);
     };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
     };
   }, [
     inlineEditor,
     showAbout,
     showShortcuts,
+    tool,
     shortcutSettings.bindings,
+    shortcutSettings.eraserHoldKey,
     selectedIds,
     polygonPts.length,
     hasPointerHovered,
@@ -916,6 +962,16 @@ export function App() {
     }
 
     renderSnapIndicator(ctx, currentSnap, currentPage.camera);
+
+    const isEraserVisible =
+      (tool === 'eraser' || isEraseHold) &&
+      hasPointerHovered &&
+      !isSpaceHeld &&
+      !isPanningRef.current;
+    if (isEraserVisible) {
+      renderEraserCursor(ctx, hoverWorld, eraserSize, currentPage.camera);
+    }
+
     ctx.restore();
   }, [
     canvasSize,
@@ -926,6 +982,11 @@ export function App() {
     selectedObjects,
     erasingIds,
     tool,
+    isEraseHold,
+    isSpaceHeld,
+    hasPointerHovered,
+    hoverWorld,
+    eraserSize,
     marqueeRect,
     alignmentGuides,
     polygonPts,
@@ -947,17 +1008,40 @@ export function App() {
     };
   };
 
-  const markEraseAt = (worldPt: Vec2) => {
-    const tol = eraserSize / currentPage.camera.zoom;
-    let changed = false;
-    for (const o of currentPage.objects) {
-      if (!erasingIdsRef.current.has(o.id) && hitTestObject(worldPt, o, tol)) {
-        erasingIdsRef.current.add(o.id);
-        changed = true;
-      }
-    }
+  const startEraseSession = (worldPt: Vec2) => {
+    const radius = Math.max(2, eraserSize / 2 / currentPage.camera.zoom);
+    const { objects: nextObjs, changed } = eraseFromObjects(
+      currentPage.objects,
+      worldPt,
+      worldPt,
+      radius
+    );
+    eraseSessionRef.current = {
+      initialObjects: currentPage.objects,
+      liveObjects: nextObjs,
+      lastWorld: worldPt,
+      changed,
+    };
     if (changed) {
-      setErasingIds(new Set(erasingIdsRef.current));
+      updateCurrentPage((p) => ({ ...p, objects: nextObjs }));
+    }
+  };
+
+  const continueEraseSession = (worldPt: Vec2) => {
+    const session = eraseSessionRef.current;
+    if (!session) return;
+    const radius = Math.max(2, eraserSize / 2 / currentPage.camera.zoom);
+    const { objects: nextObjs, changed } = eraseFromObjects(
+      session.liveObjects,
+      session.lastWorld,
+      worldPt,
+      radius
+    );
+    session.lastWorld = worldPt;
+    if (changed) {
+      session.liveObjects = nextObjs;
+      session.changed = true;
+      updateCurrentPage((p) => ({ ...p, objects: nextObjs }));
     }
   };
 
@@ -980,7 +1064,7 @@ export function App() {
       return;
     }
 
-    // Pen barrel button (buttons === 2): configurable between Radial Menu and Pan
+    // Pen barrel button (buttons === 2): configurable between Radial Menu, Pan, and Eraser
     if (e.pointerType === 'pen' && e.buttons === 2) {
       if (shortcutSettings.penButtonAction === 'radial-always') {
         setRadialMenu({ x: e.clientX, y: e.clientY });
@@ -992,6 +1076,15 @@ export function App() {
         } else {
           setRadialMenu({ x: e.clientX, y: e.clientY });
         }
+        return;
+      }
+      if (shortcutSettings.penButtonAction === 'eraser') {
+        const rawWorld = screenToWorld(sp, currentPage.camera);
+        setHoverWorld(rawWorld);
+        setHasPointerHovered(true);
+        isDrawingRef.current = true;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        startEraseSession(rawWorld);
         return;
       }
       // 'pan' falls through to panning below
@@ -1015,12 +1108,15 @@ export function App() {
     setHoverWorld(rawWorld);
     setHasPointerHovered(true);
 
-    // Eraser
-    if ((e.pointerType === 'pen' && (e.buttons & 32 || e.button === 5)) || tool === 'eraser') {
+    // Eraser (tool, hold-to-erase key, or hardware pen eraser)
+    if (
+      (e.pointerType === 'pen' && (e.buttons & 32 || e.button === 5)) ||
+      tool === 'eraser' ||
+      isEraseHoldRef.current
+    ) {
       isDrawingRef.current = true;
-      erasingIdsRef.current = new Set();
       e.currentTarget.setPointerCapture(e.pointerId);
-      markEraseAt(rawWorld);
+      startEraseSession(rawWorld);
       return;
     }
 
@@ -1419,8 +1515,8 @@ export function App() {
 
     if (!isDrawingRef.current) return;
 
-    if ((e.pointerType === 'pen' && (e.buttons & 32)) || tool === 'eraser') {
-      markEraseAt(rawWorld);
+    if (eraseSessionRef.current) {
+      continueEraseSession(rawWorld);
       return;
     }
 
@@ -1559,7 +1655,17 @@ export function App() {
       // ignore
     }
 
-    // Batch-delete erased objects in a single undo step
+    // Commit partial erase session as a single undo step
+    if (eraseSessionRef.current) {
+      const session = eraseSessionRef.current;
+      eraseSessionRef.current = null;
+      if (session.changed) {
+        setUndoStack((prev) => [...prev.slice(-49), session.initialObjects]);
+        setRedoStack([]);
+      }
+      return;
+    }
+
     if (erasingIdsRef.current.size > 0) {
       const toDelete = new Set(erasingIdsRef.current);
       erasingIdsRef.current = new Set();
@@ -2462,10 +2568,12 @@ export function App() {
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
+            onPointerLeave={() => setHasPointerHovered(false)}
             onDoubleClick={handleDoubleClick}
             onWheel={handleWheel}
             onContextMenu={(e) => {
               e.preventDefault();
+              if (shortcutSettings.penButtonAction === 'eraser') return;
               if (shortcutSettings.penButtonAction === 'radial-always') {
                 setContextMenu(null);
                 setRadialMenu({ x: e.clientX, y: e.clientY });
@@ -2480,11 +2588,22 @@ export function App() {
             className={`w-full h-full block ${
               isSpaceHeld || tool === 'pan'
                 ? 'cursor-grab active:cursor-grabbing'
+                : tool === 'eraser' || isEraseHold
+                ? 'cursor-none'
                 : tool === 'select'
                 ? 'cursor-default'
                 : 'cursor-crosshair'
             }`}
           />
+
+          {isEraseHold && (
+            <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-full bg-slate-900/85 text-white text-[11px] font-semibold shadow-md backdrop-blur-xs flex items-center gap-1.5">
+              <Eraser className="w-3.5 h-3.5 text-amber-300" />
+              <span>
+                Gumica aktivna — pusti <kbd className="px-1 py-0.5 rounded bg-white/15 font-mono">{formatHoldKeyLabel(shortcutSettings.eraserHoldKey)}</kbd> za pisanje
+              </span>
+            </div>
+          )}
 
           <KatexOverlay
             objects={visibleObjects}

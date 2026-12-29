@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { RotateCcw, X } from 'lucide-react';
 import {
   DEFAULT_SHORTCUT_SETTINGS,
+  formatHoldKeyLabel,
   formatKeyEventToCombo,
+  normalizeHoldKeyFromEvent,
   PenButtonAction,
   ShortcutActionId,
   ShortcutSettings,
@@ -46,6 +48,7 @@ const PEN_ACTION_OPTIONS: Array<{ value: PenButtonAction; label: string }> = [
   { value: 'radial-empty', label: 'Kružni meni (prazno)' },
   { value: 'radial-always', label: 'Uvek kružni meni' },
   { value: 'pan', label: 'Pomeranje (Pan)' },
+  { value: 'eraser', label: 'Gumica (drži)' },
 ];
 
 export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
@@ -55,6 +58,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
   onClose,
 }) => {
   const [recordingId, setRecordingId] = useState<ShortcutActionId | null>(null);
+  const [recordingHoldKey, setRecordingHoldKey] = useState<boolean>(false);
 
   useEffect(() => {
     if (!recordingId) return;
@@ -80,6 +84,27 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
     return () => window.removeEventListener('keydown', handleKey, true);
   }, [recordingId, settings, onChangeSettings]);
 
+  useEffect(() => {
+    if (!recordingHoldKey) return;
+    const handleKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        setRecordingHoldKey(false);
+        return;
+      }
+      const normalized = normalizeHoldKeyFromEvent(e);
+      if (!normalized) return;
+      onChangeSettings({
+        ...settings,
+        eraserHoldKey: normalized,
+      });
+      setRecordingHoldKey(false);
+    };
+    window.addEventListener('keydown', handleKey, true);
+    return () => window.removeEventListener('keydown', handleKey, true);
+  }, [recordingHoldKey, settings, onChangeSettings]);
+
   return (
     <div
       className="fixed bottom-14 right-4 z-50 bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl shadow-2xl p-4 w-96 max-w-[94vw]"
@@ -95,9 +120,11 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
             title="Resetuj podrazumevano"
             onClick={() => {
               setRecordingId(null);
+              setRecordingHoldKey(false);
               onChangeSettings({
                 bindings: { ...DEFAULT_SHORTCUT_SETTINGS.bindings },
                 penButtonAction: DEFAULT_SHORTCUT_SETTINGS.penButtonAction,
+                eraserHoldKey: DEFAULT_SHORTCUT_SETTINGS.eraserHoldKey,
               });
             }}
             className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 flex items-center gap-1 text-[11px] font-medium"
@@ -115,11 +142,11 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
       </div>
 
       {/* Pen / Right-click behavior */}
-      <div className="mb-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+      <div className="mb-2.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
         <div className="text-[11px] font-semibold text-slate-700 mb-1.5">
           Dugme na olovci / Desni klik
         </div>
-        <div className="grid grid-cols-3 gap-1">
+        <div className="grid grid-cols-2 gap-1">
           {PEN_ACTION_OPTIONS.map((opt) => (
             <button
               key={opt.value}
@@ -139,6 +166,49 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
               {opt.label}
             </button>
           ))}
+        </div>
+      </div>
+
+      {/* Hold-to-erase key while writing */}
+      <div className="mb-3 p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/80">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="text-[11px] font-semibold text-slate-800">
+              Brza gumica dok pišeš (drži taster)
+            </div>
+            <div className="text-[10px] text-slate-500">
+              Dok držiš taster vrh olovke briše; kad pustiš, nastavljaš da pišeš.
+            </div>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setRecordingId(null);
+                setRecordingHoldKey((v) => !v);
+              }}
+              className={`px-2.5 py-1 rounded-lg border font-mono text-[11px] font-semibold transition ${
+                recordingHoldKey
+                  ? 'bg-amber-600 text-white border-amber-600 animate-pulse'
+                  : 'bg-white hover:bg-amber-50 border-amber-300 text-slate-800'
+              }`}
+            >
+              {recordingHoldKey ? 'Pritisni taster...' : formatHoldKeyLabel(settings.eraserHoldKey)}
+            </button>
+            {settings.eraserHoldKey && (
+              <button
+                type="button"
+                title="Isključi"
+                onClick={() => {
+                  setRecordingHoldKey(false);
+                  onChangeSettings({ ...settings, eraserHoldKey: '' });
+                }}
+                className="p-1 rounded-lg hover:bg-amber-100 text-slate-500"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

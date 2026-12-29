@@ -745,24 +745,30 @@ export function marqueeIntersects(
 }
 
 export function translateObject(obj: BoardObject, dx: number, dy: number): BoardObject {
-  switch (obj.type) {
+  const eraseStrokes = obj.eraseStrokes?.map((es) => ({
+    ...es,
+    points: es.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
+  }));
+  const base = eraseStrokes ? { ...obj, eraseStrokes } : obj;
+
+  switch (base.type) {
     case 'point':
     case 'text':
     case 'image':
-      return { ...obj, x: obj.x + dx, y: obj.y + dy };
+      return { ...base, x: base.x + dx, y: base.y + dy };
     case 'rectangle':
-      return { ...obj, x: obj.x + dx, y: obj.y + dy };
+      return { ...base, x: base.x + dx, y: base.y + dy };
     case 'circle':
     case 'ellipse':
     case 'angle':
-      return { ...obj, cx: obj.cx + dx, cy: obj.cy + dy };
+      return { ...base, cx: base.cx + dx, cy: base.cy + dy };
     case 'segment':
     case 'dimension':
-      return { ...obj, x1: obj.x1 + dx, y1: obj.y1 + dy, x2: obj.x2 + dx, y2: obj.y2 + dy };
+      return { ...base, x1: base.x1 + dx, y1: base.y1 + dy, x2: base.x2 + dx, y2: base.y2 + dy };
     case 'polygon':
-      return { ...obj, points: obj.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
+      return { ...base, points: base.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
     case 'freehand':
-      return { ...obj, points: obj.points.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy })) };
+      return { ...base, points: base.points.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy })) };
   }
 }
 
