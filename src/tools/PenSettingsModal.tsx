@@ -122,6 +122,7 @@ export const PenSettingsModal: React.FC<PenSettingsModalProps> = ({
   const testDrawingRef = useRef<boolean>(false);
   const testLastPtRef = useRef<Vec2 | null>(null);
   const testLastPressRef = useRef<number>(0.5);
+  const [eventLog, setEventLog] = useState<string[]>([]);
   const rateTimestampsRef = useRef<number[]>([]);
 
   const update = (patch: Partial<PenTabletSettings>) => {
@@ -142,9 +143,13 @@ export const PenSettingsModal: React.FC<PenSettingsModalProps> = ({
     return pts.join(' ');
   }, [settings]);
 
-  // Listen to pointer events globally while Telemetry tab is open
+  // Listen to pointer, contextmenu & keyboard events globally while Telemetry tab is open
   useEffect(() => {
     if (tab !== 'telemetry') return;
+    const pushLog = (line: string) => {
+      const ts = new Date().toLocaleTimeString('sr-RS', { hour12: false });
+      setEventLog((prev) => [`[${ts}] ${line}`, ...prev].slice(0, 10));
+    };
     const onPointer = (e: PointerEvent) => {
       const now = performance.now();
       const times = rateTimestampsRef.current;
@@ -155,6 +160,11 @@ export const PenSettingsModal: React.FC<PenSettingsModalProps> = ({
         typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents().length || 1 : 1;
       const rawP = e.pointerType === 'pen' ? e.pressure : e.buttons ? 0.5 : 0;
       const mappedP = applyPressureCurve(rawP, settings);
+      if (e.type !== 'pointermove' || e.buttons !== 0) {
+        pushLog(
+          `${e.type} | type=${e.pointerType} | btn=${e.button} | btns=${e.buttons} | p=${rawP.toFixed(2)}`
+        );
+      }
       setTelemetry((prev) => ({
         pointerType: e.pointerType,
         rawPressure: rawP,
@@ -171,11 +181,29 @@ export const PenSettingsModal: React.FC<PenSettingsModalProps> = ({
         lastUpdated: Date.now(),
       }));
     };
+    const onContext = (e: MouseEvent) => {
+      e.preventDefault();
+      pushLog(`contextmenu | btn=${e.button} | btns=${e.buttons}`);
+    };
+    const onAux = (e: MouseEvent) => {
+      pushLog(`auxclick | btn=${e.button} | btns=${e.buttons}`);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      pushLog(`keydown | key=${e.key} | code=${e.code}`);
+    };
     window.addEventListener('pointermove', onPointer);
     window.addEventListener('pointerdown', onPointer);
+    window.addEventListener('pointerup', onPointer);
+    window.addEventListener('contextmenu', onContext);
+    window.addEventListener('auxclick', onAux);
+    window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('pointermove', onPointer);
       window.removeEventListener('pointerdown', onPointer);
+      window.removeEventListener('pointerup', onPointer);
+      window.removeEventListener('contextmenu', onContext);
+      window.removeEventListener('auxclick', onAux);
+      window.removeEventListener('keydown', onKey);
     };
   }, [tab, settings]);
 
@@ -901,6 +929,27 @@ export const PenSettingsModal: React.FC<PenSettingsModalProps> = ({
                 {telemetry.pressureVariableSeen
                   ? 'Varijabilni pritisak je aktivan! Windows Ink / drajver šalje pune nivoe pritiska.'
                   : 'Još nije detektovan varijabilni pritisak. Pritisnite vrhom olovke na ekran/tablu; ako stalno ostaje 50%, uključite "Windows Ink" u drajveru vaše table.'}
+              </div>
+
+              {/* Raw event sniffer */}
+              <div className="rounded-xl border border-slate-200 bg-slate-900 text-slate-200 p-3 space-y-1">
+                <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                  <span>Inspektor događaja (pritisnite dugme na olovci)</span>
+                  <button
+                    type="button"
+                    onClick={() => setEventLog([])}
+                    className="text-slate-300 hover:text-white underline"
+                  >
+                    Očisti
+                  </button>
+                </div>
+                <div className="font-mono text-[10px] space-y-0.5 max-h-28 overflow-y-auto text-emerald-300">
+                  {eventLog.length === 0 ? (
+                    <div className="text-slate-500">Čekam klik dugmeta ili dodir olovke...</div>
+                  ) : (
+                    eventLog.map((line, i) => <div key={i}>{line}</div>)
+                  )}
+                </div>
               </div>
             </div>
           )}

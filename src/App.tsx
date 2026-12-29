@@ -291,6 +291,7 @@ export function App() {
   const [penHoverScreenPos, setPenHoverScreenPos] = useState<Vec2 | null>(null);
   const lastPenTimestampRef = useRef<number>(0);
   const prevPenButtonsRef = useRef<number>(0);
+  const suppressNextContextMenuUntilRef = useRef<number>(0);
   const penBarrelEraseHoldRef = useRef<boolean>(false);
   const [isPenBarrelEraseHold, setIsPenBarrelEraseHold] = useState<boolean>(false);
   const [xenxDetected, setXenxDetected] = useState<boolean>(false);
@@ -1238,17 +1239,28 @@ export function App() {
       return false;
     };
 
-    // Pen barrel button 1 (buttons & 2) and barrel button 2 (buttons & 4 or button === 1)
-    if (e.pointerType === 'pen') {
+    // Pen barrel button 1 (buttons & 2 / button===2) and barrel button 2 (buttons & 4 / button===1)
+    // Note: some Windows tablet drivers (e.g. Xenx) emit Right/Middle clicks as pointerType='mouse' right after pen move.
+    const isPenOrRecentPenMouse =
+      e.pointerType === 'pen' ||
+      (e.pointerType === 'mouse' && Date.now() - lastPenTimestampRef.current < 800);
+
+    if (isPenOrRecentPenMouse) {
       const prevButtons = prevPenButtonsRef.current;
       prevPenButtonsRef.current = e.buttons;
       const b1Down = (e.buttons & 2) !== 0 || e.button === 2;
       const b2Down = (e.buttons & 4) !== 0 || e.button === 1;
       if (b1Down) {
-        if (triggerPenBarrelAction(penSettings.barrelButton1Action, true)) return;
+        if (triggerPenBarrelAction(penSettings.barrelButton1Action, true)) {
+          suppressNextContextMenuUntilRef.current = Date.now() + 450;
+          return;
+        }
       }
       if (b2Down) {
-        if (triggerPenBarrelAction(penSettings.barrelButton2Action, true)) return;
+        if (triggerPenBarrelAction(penSettings.barrelButton2Action, true)) {
+          suppressNextContextMenuUntilRef.current = Date.now() + 450;
+          return;
+        }
       }
       // If barrel eraser hold is active while hovering and tip touches down
       if (penBarrelEraseHoldRef.current && (e.buttons & 1) && (prevButtons & 6) !== 0) {
@@ -1280,9 +1292,9 @@ export function App() {
     // Eraser (tool, hold-to-erase key, pen barrel erase hold, or hardware pen eraser)
     if (
       (penSettings.hardwareEraserEnabled &&
-        e.pointerType === 'pen' &&
-        (e.buttons & 32 || e.button === 5)) ||
-      (e.pointerType === 'pen' && penBarrelEraseHoldRef.current) ||
+        (e.pointerType === 'pen' || (e.pointerType as string) === 'eraser') &&
+        ((e.buttons & 32) !== 0 || e.button === 5 || (e.pointerType as string) === 'eraser')) ||
+      (isPenOrRecentPenMouse && penBarrelEraseHoldRef.current) ||
       tool === 'eraser' ||
       isEraseHoldRef.current
     ) {
@@ -1678,8 +1690,14 @@ export function App() {
           }
         };
 
-        if (b1Pressed) handleHoverBarrelPress(penSettings.barrelButton1Action);
-        if (b2Pressed) handleHoverBarrelPress(penSettings.barrelButton2Action);
+        if (b1Pressed) {
+          suppressNextContextMenuUntilRef.current = Date.now() + 450;
+          handleHoverBarrelPress(penSettings.barrelButton1Action);
+        }
+        if (b2Pressed) {
+          suppressNextContextMenuUntilRef.current = Date.now() + 450;
+          handleHoverBarrelPress(penSettings.barrelButton2Action);
+        }
 
         if (
           (b1Released && penSettings.barrelButton1Action === 'eraser') ||
@@ -2022,7 +2040,10 @@ export function App() {
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (e.pointerType === 'pen') {
+    if (
+      e.pointerType === 'pen' ||
+      (e.pointerType === 'mouse' && Date.now() - lastPenTimestampRef.current < 800)
+    ) {
       prevPenButtonsRef.current = e.buttons;
       const stillBarrelEraser =
         ((e.buttons & 2) !== 0 && penSettings.barrelButton1Action === 'eraser') ||
@@ -3452,8 +3473,40 @@ export function App() {
             onWheel={handleWheel}
             onContextMenu={(e) => {
               e.preventDefault();
-              // Pen barrel button actions are handled deterministically via PointerEvent buttons
-              if (isPenHovering || Date.now() - lastPenTimestampRef.current < 350) {
+              // Already handled by PointerDown/PointerMove edge detection
+              if (Date.now() < suppressNextContextMenuUntilRef.current) {
+                return;
+              }
+              // Fallback if driver sent only contextmenu without pointerdown/buttons=2
+              if (isPenHovering || Date.now() - lastPenTimestampRef.current < 800) {
+                const act = penSettings.barrelButton1Action;
+                if (act === 'eraser-toggle') {
+                  setTool((prev) => (prev === 'eraser' ? 'pen' : 'eraser'));
+                  return;
+                }
+                if (act === 'undo') {
+                  handleUndo();
+                  return;
+                }
+                if (act === 'select-toggle') {
+                  setTool((prev) => (prev === 'select' ? 'pen' : 'select'));
+                  return;
+                }
+                if (act === 'eraser' || act === 'pan' || act === 'none') {
+                  return;
+                }
+                if (act === 'radial-always') {
+                  setContextMenu(null);
+                  setRadialMenu({ x: e.clientX, y: e.clientY });
+                  return;
+                }
+                if (selectedIds.length > 0) {
+                  setRadialMenu(null);
+                  setContextMenu({ x: e.clientX, y: e.clientY });
+                } else {
+                  setContextMenu(null);
+                  setRadialMenu({ x: e.clientX, y: e.clientY });
+                }
                 return;
               }
               if (shortcutSettings.penButtonAction === 'eraser') return;
