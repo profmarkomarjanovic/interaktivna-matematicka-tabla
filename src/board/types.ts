@@ -81,7 +81,20 @@ export interface SegmentObj extends BaseBoardObject {
   y2: number;
   kind: 'segment' | 'ray' | 'line' | 'arrow';
   showLength?: boolean;
+  showEndpoints?: boolean;
+  extendStart?: boolean;
+  extendEnd?: boolean;
   tickMarks?: 0 | 1 | 2 | 3;
+}
+
+export interface PolylineObj extends BaseBoardObject {
+  type: 'polyline';
+  points: Vec2[];
+  showEndpoints?: boolean;
+  showLength?: boolean;
+  extendStart?: boolean;
+  extendEnd?: boolean;
+  closed?: boolean;
 }
 
 export interface CircleObj extends BaseBoardObject {
@@ -182,6 +195,7 @@ export type BoardObject =
   | PointObj
   | FreehandObj
   | SegmentObj
+  | PolylineObj
   | CircleObj
   | EllipseObj
   | RectangleObj

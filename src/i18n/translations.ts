@@ -83,6 +83,11 @@ export interface Translations {
   xenxPenHint: string;
   dashedLine: string;
   showMeasure: string;
+  showEndpoints: string;
+  extendStartRay: string;
+  extendEndRay: string;
+  makeFullLine: string;
+  mergeSegments: string;
   tickMarks: string;
   // Pen options
   color: string;
@@ -236,6 +241,11 @@ export const translations: Record<ScriptType, Translations> = {
     xenxPenHint: 'Подршка за притисак, нагиб и дугме на оловци',
     dashedLine: 'Испрекидана линија',
     showMeasure: 'Прикажи меру',
+    showEndpoints: 'Прикажи тачке',
+    extendStartRay: 'Полуправа (почетак)',
+    extendEndRay: 'Полуправа (крај)',
+    makeFullLine: 'Права (обе стране)',
+    mergeSegments: 'Споји дужи',
     tickMarks: 'Ознаке једнакости',
     color: 'Боја',
     thickness: 'Дебљина',
@@ -379,6 +389,11 @@ export const translations: Record<ScriptType, Translations> = {
     xenxPenHint: 'Podrška za pritisak, nagib i dugme na olovci',
     dashedLine: 'Isprekidana linija',
     showMeasure: 'Prikaži meru',
+    showEndpoints: 'Prikaži tačke',
+    extendStartRay: 'Poluprava (početak)',
+    extendEndRay: 'Poluprava (kraj)',
+    makeFullLine: 'Prava (obe strane)',
+    mergeSegments: 'Spoji duži',
     tickMarks: 'Oznake jednakosti',
     color: 'Boja',
     thickness: 'Debljina',

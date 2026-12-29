@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowDownToLine, ArrowUpToLine, ClipboardPaste, Copy, Sigma, Trash2, Wand2 } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpToLine, ClipboardPaste, Copy, Link2, Sigma, Trash2, Wand2 } from 'lucide-react';
 import { Translations } from '../i18n';
 
 interface ContextMenuProps {
@@ -7,10 +7,12 @@ interface ContextMenuProps {
   y: number;
   hasInk: boolean;
   hasSingleImage?: boolean;
+  canMergeSegments?: boolean;
   hasSelection: boolean;
   t: Translations;
   onConvertToFormula: () => void;
   onRemoveImageBackground?: () => void;
+  onMergeSegments?: () => void;
   onPaste?: () => void;
   onDuplicate: () => void;
   onBringToFront: () => void;
@@ -24,10 +26,12 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   y,
   hasInk,
   hasSingleImage,
+  canMergeSegments,
   hasSelection,
   t,
   onConvertToFormula,
   onRemoveImageBackground,
+  onMergeSegments,
   onPaste,
   onDuplicate,
   onBringToFront,
@@ -69,6 +73,19 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
             >
               <Wand2 className="w-4 h-4" />
               <span>{t.removeBackground}</span>
+            </button>
+          )}
+          {canMergeSegments && onMergeSegments && (
+            <button
+              type="button"
+              onClick={() => {
+                onMergeSegments();
+                onClose();
+              }}
+              className="w-full px-3 py-2 flex items-center gap-2 hover:bg-blue-50 text-blue-700 font-semibold text-left"
+            >
+              <Link2 className="w-4 h-4" />
+              <span>{t.mergeSegments}</span>
             </button>
           )}
           {hasInk && (

@@ -6,6 +6,8 @@ import {
   InstrumentsState,
   PX_PER_CM,
   PX_PER_MM,
+  PolylineObj,
+  SegmentObj,
   SnapResult,
   StrokePoint,
   Vec2,
@@ -347,8 +349,9 @@ export function snapPoint(
             bestResult = { point: p, kind: 'endpoint' };
           }
         }
-      } else if (obj.type === 'polygon') {
-        for (let i = 0; i < obj.points.length; i++) {
+      } else if (obj.type === 'polygon' || obj.type === 'polyline') {
+        const count = obj.type === 'polygon' || obj.closed ? obj.points.length : obj.points.length - 1;
+        for (let i = 0; i < count; i++) {
           const p = obj.points[i];
           const next = obj.points[(i + 1) % obj.points.length];
           segments.push({ a: p, b: next });
@@ -356,6 +359,14 @@ export function snapPoint(
           if (dp < bestDist) {
             bestDist = dp;
             bestResult = { point: p, kind: 'endpoint' };
+          }
+        }
+        if (obj.type === 'polyline' && !obj.closed && obj.points.length > 0) {
+          const last = obj.points[obj.points.length - 1];
+          const dl = dist(worldPt, last);
+          if (dl < bestDist) {
+            bestDist = dl;
+            bestResult = { point: last, kind: 'endpoint' };
           }
         }
       }
@@ -480,7 +491,8 @@ export function getObjectBounds(obj: BoardObject): BBox {
         cx: obj.cx,
         cy: obj.cy,
       };
-    case 'polygon': {
+    case 'polygon':
+    case 'polyline': {
       if (obj.points.length === 0) return { x: 0, y: 0, w: 0, h: 0, cx: 0, cy: 0 };
       let minX = Infinity;
       let minY = Infinity;
@@ -607,14 +619,21 @@ export function hitTestObject(worldPt: Vec2, obj: BoardObject, tolerance: number
     case 'point':
       return dist(worldPt, obj) <= tolerance + (obj.radius ?? 5);
     case 'segment': {
-      if (obj.kind === 'line') {
-        return distToLine(worldPt, { x: obj.x1, y: obj.y1 }, { x: obj.x2, y: obj.y2 }).distance <= tolerance;
+      const { extendStart, extendEnd } = getSegmentExtensions(obj);
+      const a = { x: obj.x1, y: obj.y1 };
+      const b = { x: obj.x2, y: obj.y2 };
+      if (extendStart && extendEnd) {
+        return distToLine(worldPt, a, b).distance <= tolerance;
       }
-      if (obj.kind === 'ray') {
-        const res = distToLine(worldPt, { x: obj.x1, y: obj.y1 }, { x: obj.x2, y: obj.y2 });
+      if (!extendStart && extendEnd) {
+        const res = distToLine(worldPt, a, b);
         return res.t >= -0.02 && res.distance <= tolerance;
       }
-      return distToSegment(worldPt, { x: obj.x1, y: obj.y1 }, { x: obj.x2, y: obj.y2 }).distance <= tolerance;
+      if (extendStart && !extendEnd) {
+        const res = distToLine(worldPt, a, b);
+        return res.t <= 1.02 && res.distance <= tolerance;
+      }
+      return distToSegment(worldPt, a, b).distance <= tolerance;
     }
     case 'circle': {
       const dToCenter = dist(worldPt, { x: obj.cx, y: obj.cy });
@@ -697,6 +716,24 @@ export function hitTestObject(worldPt: Vec2, obj: BoardObject, tolerance: number
       }
       return false;
     }
+    case 'polyline': {
+      if (obj.points.length < 2) return false;
+      const count = obj.closed ? obj.points.length : obj.points.length - 1;
+      for (let i = 0; i < count; i++) {
+        const a = obj.points[i];
+        const b = obj.points[(i + 1) % obj.points.length];
+        if (!obj.closed && i === 0 && obj.extendStart) {
+          const res = distToLine(worldPt, a, b);
+          if (res.t <= 1.02 && res.distance <= tolerance) return true;
+        } else if (!obj.closed && i === count - 1 && obj.extendEnd) {
+          const res = distToLine(worldPt, a, b);
+          if (res.t >= -0.02 && res.distance <= tolerance) return true;
+        } else if (distToSegment(worldPt, a, b).distance <= tolerance) {
+          return true;
+        }
+      }
+      return false;
+    }
     case 'dimension': {
       const dx = obj.x2 - obj.x1;
       const dy = obj.y2 - obj.y1;
@@ -771,6 +808,7 @@ export function translateObject(obj: BoardObject, dx: number, dy: number): Board
     case 'dimension':
       return { ...base, x1: base.x1 + dx, y1: base.y1 + dy, x2: base.x2 + dx, y2: base.y2 + dy };
     case 'polygon':
+    case 'polyline':
       return { ...base, points: base.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
     case 'freehand':
       return { ...base, points: base.points.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy })) };
@@ -830,6 +868,7 @@ export function scaleObjectInBounds(
         y2: mapY(obj.y2),
       };
     case 'polygon':
+    case 'polyline':
       return {
         ...obj,
         points: obj.points.map((p) => ({ x: mapX(p.x), y: mapY(p.y) })),
@@ -870,6 +909,7 @@ export function rotateObjectAround(obj: BoardObject, center: Vec2, dAngle: numbe
       return { ...obj, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
     }
     case 'polygon':
+    case 'polyline':
       return { ...obj, points: obj.points.map((p) => rotatePoint(p, center, dAngle)) };
     case 'freehand':
       return {
@@ -893,7 +933,7 @@ export function getEditableVertices(obj: BoardObject): Vec2[] {
       { x: obj.x2, y: obj.y2 },
     ];
   }
-  if (obj.type === 'polygon') {
+  if (obj.type === 'polygon' || obj.type === 'polyline') {
     return obj.points;
   }
   if (obj.type === 'angle') {
@@ -910,7 +950,7 @@ export function updateEditableVertex(obj: BoardObject, index: number, pt: Vec2):
     if (index === 0) return { ...obj, x1: pt.x, y1: pt.y };
     return { ...obj, x2: pt.x, y2: pt.y };
   }
-  if (obj.type === 'polygon') {
+  if (obj.type === 'polygon' || obj.type === 'polyline') {
     const next = obj.points.map((p, i) => (i === index ? pt : p));
     return { ...obj, points: next };
   }
@@ -995,4 +1035,271 @@ export function smoothFreehandPoints(points: StrokePoint[], iterations = 2): Str
     current = next;
   }
   return current;
+}
+
+/** Resolves whether start and end sides of a SegmentObj extend infinitely. */
+export function getSegmentExtensions(
+  obj: Pick<SegmentObj, 'kind' | 'extendStart' | 'extendEnd'>
+): { extendStart: boolean; extendEnd: boolean } {
+  if (obj.kind === 'line') return { extendStart: true, extendEnd: true };
+  if (obj.kind === 'arrow') return { extendStart: false, extendEnd: false };
+  if (obj.kind === 'ray') {
+    const hasExplicit = obj.extendStart !== undefined || obj.extendEnd !== undefined;
+    return hasExplicit
+      ? { extendStart: Boolean(obj.extendStart), extendEnd: Boolean(obj.extendEnd) }
+      : { extendStart: false, extendEnd: true };
+  }
+  return { extendStart: Boolean(obj.extendStart), extendEnd: Boolean(obj.extendEnd) };
+}
+
+/** Returns an updated SegmentObj with the specified start/end infinite extensions. */
+export function withSegmentExtensions(
+  obj: SegmentObj,
+  extendStart: boolean,
+  extendEnd: boolean
+): SegmentObj {
+  if (obj.kind === 'arrow') {
+    return { ...obj, extendStart: false, extendEnd: false };
+  }
+  const kind: SegmentObj['kind'] =
+    extendStart && extendEnd ? 'line' : extendStart || extendEnd ? 'ray' : 'segment';
+  return { ...obj, kind, extendStart, extendEnd };
+}
+
+/**
+ * Returns world-space directional extend handles for a selected segment or open polyline.
+ * Dragging these handles extends/shortens the segment strictly along its existing direction.
+ */
+export function getSegmentExtendHandles(
+  obj: BoardObject,
+  zoom: number
+): Array<{ end: 'start' | 'end'; pt: Vec2; dir: Vec2 }> {
+  const offset = 22 / Math.max(0.2, zoom);
+  const handles: Array<{ end: 'start' | 'end'; pt: Vec2; dir: Vec2 }> = [];
+
+  if (obj.type === 'segment') {
+    const dx = obj.x2 - obj.x1;
+    const dy = obj.y2 - obj.y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) return handles;
+    const ux = dx / len;
+    const uy = dy / len;
+    const { extendStart, extendEnd } = getSegmentExtensions(obj);
+    if (!extendStart) {
+      handles.push({
+        end: 'start',
+        pt: { x: obj.x1 - ux * offset, y: obj.y1 - uy * offset },
+        dir: { x: -ux, y: -uy },
+      });
+    }
+    if (!extendEnd) {
+      handles.push({
+        end: 'end',
+        pt: { x: obj.x2 + ux * offset, y: obj.y2 + uy * offset },
+        dir: { x: ux, y: uy },
+      });
+    }
+    return handles;
+  }
+
+  if (obj.type === 'polyline' && !obj.closed && obj.points.length >= 2) {
+    const p0 = obj.points[0];
+    const p1 = obj.points[1];
+    const d0 = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+    if (d0 >= 1 && !obj.extendStart) {
+      const ux = (p0.x - p1.x) / d0;
+      const uy = (p0.y - p1.y) / d0;
+      handles.push({
+        end: 'start',
+        pt: { x: p0.x + ux * offset, y: p0.y + uy * offset },
+        dir: { x: ux, y: uy },
+      });
+    }
+    const pn1 = obj.points[obj.points.length - 2];
+    const pn = obj.points[obj.points.length - 1];
+    const dn = Math.hypot(pn.x - pn1.x, pn.y - pn1.y);
+    if (dn >= 1 && !obj.extendEnd) {
+      const ux = (pn.x - pn1.x) / dn;
+      const uy = (pn.y - pn1.y) / dn;
+      handles.push({
+        end: 'end',
+        pt: { x: pn.x + ux * offset, y: pn.y + uy * offset },
+        dir: { x: ux, y: uy },
+      });
+    }
+  }
+
+  return handles;
+}
+
+/** Projects `target` onto the line defined by `a -> b`, clamping to keep minimum length. */
+export function projectPointCollinear(
+  a: Vec2,
+  b: Vec2,
+  end: 'start' | 'end',
+  target: Vec2,
+  minLen = 8
+): Vec2 {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-4) return end === 'start' ? a : b;
+  const ux = dx / len;
+  const uy = dy / len;
+
+  if (end === 'end') {
+    const t = Math.max(minLen, (target.x - a.x) * ux + (target.y - a.y) * uy);
+    return { x: a.x + ux * t, y: a.y + uy * t };
+  }
+  const t = Math.max(minLen, (b.x - target.x) * ux + (b.y - target.y) * uy);
+  return { x: b.x - ux * t, y: b.y - uy * t };
+}
+
+/**
+ * Merges 2+ segments and/or polylines into a single unified object
+ * (a single SegmentObj if collinear, or a PolylineObj otherwise).
+ */
+export function mergeSegments(
+  items: Array<SegmentObj | PolylineObj>,
+  newId: string
+): SegmentObj | PolylineObj | null {
+  if (items.length < 2) return null;
+
+  const chains: Vec2[][] = items.map((item) => {
+    if (item.type === 'segment') {
+      return [
+        { x: item.x1, y: item.y1 },
+        { x: item.x2, y: item.y2 },
+      ];
+    }
+    const pts = item.points.map((p) => ({ x: p.x, y: p.y }));
+    if (item.closed && pts.length >= 2) {
+      pts.push({ x: pts[0].x, y: pts[0].y });
+    }
+    return pts;
+  });
+
+  const remaining = chains.slice(1);
+  let merged = [...chains[0]];
+  const snapTol = 16;
+
+  while (remaining.length > 0) {
+    const head = merged[0];
+    const tail = merged[merged.length - 1];
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    let mode: 'tail-start' | 'tail-end' | 'head-end' | 'head-start' = 'tail-start';
+
+    for (let i = 0; i < remaining.length; i++) {
+      const c = remaining[i];
+      const cStart = c[0];
+      const cEnd = c[c.length - 1];
+
+      const dTailStart = dist(tail, cStart);
+      if (dTailStart < bestDist) {
+        bestDist = dTailStart;
+        bestIdx = i;
+        mode = 'tail-start';
+      }
+      const dTailEnd = dist(tail, cEnd);
+      if (dTailEnd < bestDist) {
+        bestDist = dTailEnd;
+        bestIdx = i;
+        mode = 'tail-end';
+      }
+      const dHeadEnd = dist(head, cEnd);
+      if (dHeadEnd < bestDist) {
+        bestDist = dHeadEnd;
+        bestIdx = i;
+        mode = 'head-end';
+      }
+      const dHeadStart = dist(head, cStart);
+      if (dHeadStart < bestDist) {
+        bestDist = dHeadStart;
+        bestIdx = i;
+        mode = 'head-start';
+      }
+    }
+
+    const chosen = remaining.splice(bestIdx, 1)[0];
+    if (mode === 'tail-start') {
+      if (bestDist <= snapTol) {
+        merged = [...merged, ...chosen.slice(1)];
+      } else {
+        merged = [...merged, ...chosen];
+      }
+    } else if (mode === 'tail-end') {
+      const rev = [...chosen].reverse();
+      if (bestDist <= snapTol) {
+        merged = [...merged, ...rev.slice(1)];
+      } else {
+        merged = [...merged, ...rev];
+      }
+    } else if (mode === 'head-end') {
+      if (bestDist <= snapTol) {
+        merged = [...chosen.slice(0, -1), ...merged];
+      } else {
+        merged = [...chosen, ...merged];
+      }
+    } else {
+      const rev = [...chosen].reverse();
+      if (bestDist <= snapTol) {
+        merged = [...rev.slice(0, -1), ...merged];
+      } else {
+        merged = [...rev, ...merged];
+      }
+    }
+  }
+
+  // Simplify collinear intermediate points where B lies on segment AC
+  const simplified: Vec2[] = [];
+  for (const pt of merged) {
+    if (simplified.length >= 2) {
+      const a = simplified[simplified.length - 2];
+      const b = simplified[simplified.length - 1];
+      const res = distToLine(b, a, pt);
+      if (res.distance < 1.5 && res.t >= -0.05 && res.t <= 1.05) {
+        simplified[simplified.length - 1] = pt;
+        continue;
+      }
+    }
+    simplified.push(pt);
+  }
+
+  const first = items[0];
+  const baseProps = {
+    id: newId,
+    color: first.color,
+    width: first.width,
+    dashed: first.dashed,
+    strokeStyle: first.strokeStyle,
+    opacity: first.opacity,
+    showEndpoints: items.some((it) => it.showEndpoints),
+    showLength: items.some((it) => it.showLength),
+  };
+
+  if (simplified.length === 2) {
+    return {
+      ...baseProps,
+      type: 'segment',
+      kind: 'segment',
+      x1: simplified[0].x,
+      y1: simplified[0].y,
+      x2: simplified[1].x,
+      y2: simplified[1].y,
+    };
+  }
+
+  let closed = false;
+  if (simplified.length >= 4 && dist(simplified[0], simplified[simplified.length - 1]) <= 12) {
+    simplified.pop();
+    closed = true;
+  }
+
+  return {
+    ...baseProps,
+    type: 'polyline',
+    points: simplified,
+    closed,
+  };
 }

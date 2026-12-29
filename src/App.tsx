@@ -63,10 +63,14 @@ import {
   createRegularPolygonPoints,
   dist,
   getEditableVertices,
+  getSegmentExtendHandles,
+  getSegmentExtensions,
   getSelectionBounds,
   hitTestObject,
   marqueeIntersects,
+  mergeSegments,
   normalizeRect,
+  projectPointCollinear,
   rotateObjectAround,
   scaleObjectInBounds,
   screenToWorld,
@@ -75,6 +79,7 @@ import {
   snapPoint,
   translateObject,
   updateEditableVertex,
+  withSegmentExtensions,
   worldToScreen,
   zoomAtScreenPoint,
 } from './board/geometry';
@@ -112,6 +117,8 @@ import {
   SnapResult,
   StrokePoint,
   TextObj,
+  PolylineObj,
+  SegmentObj,
   ToolType,
   Vec2,
 } from './board/types';
@@ -137,6 +144,7 @@ import { InlineEditorState, InlineTextEditor } from './tools/InlineTextEditor';
 import { InstrumentsOverlay } from './tools/InstrumentsOverlay';
 import { KatexOverlay } from './tools/KatexOverlay';
 import { RadialMenu } from './tools/RadialMenu';
+import { SegmentIcon } from './tools/SegmentIcon';
 import { ShortcutsModal } from './tools/ShortcutsModal';
 
 const STORAGE_KEY = 'interaktivna-matematicka-tabla-v1';
@@ -188,6 +196,12 @@ type SelectDragState =
       initialObject: BoardObject;
     }
   | {
+      kind: 'extend-collinear';
+      objectId: string;
+      end: 'start' | 'end';
+      initialObject: BoardObject;
+    }
+  | {
       kind: 'marquee';
       startWorld: Vec2;
       currentWorld: Vec2;
@@ -228,6 +242,7 @@ export function App() {
   const [dashed, setDashed] = useState<boolean>(false);
   const [fillShape, setFillShape] = useState<boolean>(false);
   const [showMeasure, setShowMeasure] = useState<boolean>(true);
+  const [showSegmentEndpoints, setShowSegmentEndpoints] = useState<boolean>(true);
   const [tickMarks, setTickMarks] = useState<0 | 1 | 2 | 3>(0);
   const [smoothing, setSmoothing] = useState<boolean>(true);
   const [polygonMode, setPolygonMode] = useState<PolygonMode>('freehand');
@@ -1158,6 +1173,20 @@ export function App() {
             return;
           }
         }
+        // 1b. Check collinear directional extend handles for segment / open polyline
+        const extHandles = getSegmentExtendHandles(selectedObjects[0], currentPage.camera.zoom);
+        for (const eh of extHandles) {
+          if (dist(rawWorld, eh.pt) <= handleTol) {
+            selectDragRef.current = {
+              kind: 'extend-collinear',
+              objectId: selectedObjects[0].id,
+              end: eh.end,
+              initialObject: selectedObjects[0],
+            };
+            e.currentTarget.setPointerCapture(e.pointerId);
+            return;
+          }
+        }
       }
 
       // 2. Check bbox resize & rotate handles
@@ -1305,6 +1334,9 @@ export function App() {
         width: lineWidth,
         dashed,
         showLength: showMeasure && tool === 'segment',
+        showEndpoints: (tool === 'segment' || tool === 'ray') ? showSegmentEndpoints : false,
+        extendStart: tool === 'line',
+        extendEnd: tool === 'ray' || tool === 'line',
         tickMarks,
       });
     } else if (tool === 'circle') {
@@ -1513,6 +1545,38 @@ export function App() {
         }));
         return;
       }
+
+      if (drag.kind === 'extend-collinear') {
+        const init = drag.initialObject;
+        let updated: BoardObject = init;
+        if (init.type === 'segment') {
+          const newPt = projectPointCollinear(
+            { x: init.x1, y: init.y1 },
+            { x: init.x2, y: init.y2 },
+            drag.end,
+            rawWorld
+          );
+          updated =
+            drag.end === 'start'
+              ? { ...init, x1: newPt.x, y1: newPt.y }
+              : { ...init, x2: newPt.x, y2: newPt.y };
+        } else if (init.type === 'polyline' && init.points.length >= 2) {
+          const pts = init.points;
+          if (drag.end === 'start') {
+            const newPt = projectPointCollinear(pts[0], pts[1], 'start', rawWorld);
+            updated = { ...init, points: [newPt, ...pts.slice(1)] };
+          } else {
+            const n = pts.length;
+            const newPt = projectPointCollinear(pts[n - 2], pts[n - 1], 'end', rawWorld);
+            updated = { ...init, points: [...pts.slice(0, -1), newPt] };
+          }
+        }
+        updateCurrentPage((p) => ({
+          ...p,
+          objects: p.objects.map((o) => (o.id === drag.objectId ? updated : o)),
+        }));
+        return;
+      }
     }
 
     const snap = snapPoint(rawWorld, currentPage.objects, instruments, {
@@ -1649,7 +1713,10 @@ export function App() {
       } else {
         // Commit transformed objects to Undo history cleanly
         const prevMap = new Map(
-          (drag.kind === 'vertex' ? [drag.initialObject] : drag.initialObjects).map((o) => [o.id, o])
+          (drag.kind === 'vertex' || drag.kind === 'extend-collinear'
+            ? [drag.initialObject]
+            : drag.initialObjects
+          ).map((o) => [o.id, o])
         );
         const beforeObjects = currentPage.objects.map((o) => prevMap.get(o.id) ?? o);
         setUndoStack((u) => [...u.slice(-49), beforeObjects]);
@@ -1871,7 +1938,7 @@ export function App() {
     { id: 'pen', label: t.pen, icon: <PenTool className="w-5 h-5" /> },
     { id: 'eraser', label: t.eraser, icon: <Eraser className="w-5 h-5" /> },
     { id: 'point', label: t.point, icon: <Circle className="w-3.5 h-3.5 fill-current" /> },
-    { id: 'segment', label: t.segment, icon: <Minus className="w-5 h-5" /> },
+    { id: 'segment', label: t.segment, icon: <SegmentIcon className="w-5 h-5" /> },
     { id: 'ray', label: t.ray, icon: <ArrowRight className="w-5 h-5" /> },
     { id: 'line', label: t.line, icon: <Minus className="w-5 h-5 -rotate-45" /> },
     { id: 'arrow', label: t.arrow, icon: <ArrowRight className="w-5 h-5 -rotate-45" /> },
@@ -2411,6 +2478,15 @@ export function App() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setShowSegmentEndpoints((s) => !s)}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+                    showSegmentEndpoints ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {t.showEndpoints}
+                </button>
+                <button
+                  type="button"
                   onClick={() => setTickMarks((prev) => ((prev + 1) % 4) as 0 | 1 | 2 | 3)}
                   className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition ${
                     tickMarks > 0 ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-600'
@@ -2866,6 +2942,80 @@ export function App() {
                   currentPage.objects.map((o) => (set.has(o.id) ? { ...o, dashed: !o.dashed } : o))
                 );
               }}
+              onToggleEndpoints={() => {
+                const set = new Set(selectedIds);
+                commitObjects(
+                  currentPage.objects.map((o) =>
+                    set.has(o.id) && (o.type === 'segment' || o.type === 'polyline')
+                      ? { ...o, showEndpoints: !o.showEndpoints }
+                      : o
+                  )
+                );
+              }}
+              onToggleExtendStart={() => {
+                const set = new Set(selectedIds);
+                commitObjects(
+                  currentPage.objects.map((o) => {
+                    if (!set.has(o.id)) return o;
+                    if (o.type === 'segment') {
+                      const ext = getSegmentExtensions(o);
+                      return withSegmentExtensions(o, !ext.extendStart, ext.extendEnd);
+                    }
+                    if (o.type === 'polyline') {
+                      return { ...o, extendStart: !o.extendStart };
+                    }
+                    return o;
+                  })
+                );
+              }}
+              onToggleExtendEnd={() => {
+                const set = new Set(selectedIds);
+                commitObjects(
+                  currentPage.objects.map((o) => {
+                    if (!set.has(o.id)) return o;
+                    if (o.type === 'segment') {
+                      const ext = getSegmentExtensions(o);
+                      return withSegmentExtensions(o, ext.extendStart, !ext.extendEnd);
+                    }
+                    if (o.type === 'polyline') {
+                      return { ...o, extendEnd: !o.extendEnd };
+                    }
+                    return o;
+                  })
+                );
+              }}
+              onToggleFullLine={() => {
+                const set = new Set(selectedIds);
+                commitObjects(
+                  currentPage.objects.map((o) => {
+                    if (!set.has(o.id)) return o;
+                    if (o.type === 'segment') {
+                      const ext = getSegmentExtensions(o);
+                      const both = ext.extendStart && ext.extendEnd;
+                      return withSegmentExtensions(o, !both, !both);
+                    }
+                    if (o.type === 'polyline') {
+                      const both = Boolean(o.extendStart && o.extendEnd);
+                      return { ...o, extendStart: !both, extendEnd: !both };
+                    }
+                    return o;
+                  })
+                );
+              }}
+              onMergeSegments={() => {
+                const linear = selectedObjects.filter(
+                  (o): o is SegmentObj | PolylineObj =>
+                    (o.type === 'segment' && o.kind !== 'arrow') || o.type === 'polyline'
+                );
+                if (linear.length < 2) return;
+                const merged = mergeSegments(linear, `poly-${Date.now()}`);
+                if (!merged) return;
+                const removeSet = new Set(linear.map((l) => l.id));
+                const next = currentPage.objects.filter((o) => !removeSet.has(o.id));
+                next.push(merged);
+                commitObjects(next);
+                setSelectedIds([merged.id]);
+              }}
               onConvertToFormula={() => void handleConvertToFormula()}
               onRemoveImageBackground={() => {
                 if (selectedObjects.length === 1 && selectedObjects[0].type === 'image') {
@@ -2909,8 +3059,28 @@ export function App() {
               y={contextMenu.y}
               hasInk={selectedObjects.some((o) => o.type === 'freehand')}
               hasSingleImage={selectedObjects.length === 1 && selectedObjects[0].type === 'image'}
+              canMergeSegments={
+                selectedObjects.length >= 2 &&
+                selectedObjects.every(
+                  (o) => (o.type === 'segment' && o.kind !== 'arrow') || o.type === 'polyline'
+                )
+              }
               hasSelection={selectedIds.length > 0}
               t={t}
+              onMergeSegments={() => {
+                const linear = selectedObjects.filter(
+                  (o): o is SegmentObj | PolylineObj =>
+                    (o.type === 'segment' && o.kind !== 'arrow') || o.type === 'polyline'
+                );
+                if (linear.length < 2) return;
+                const merged = mergeSegments(linear, `poly-${Date.now()}`);
+                if (!merged) return;
+                const removeSet = new Set(linear.map((l) => l.id));
+                const next = currentPage.objects.filter((o) => !removeSet.has(o.id));
+                next.push(merged);
+                commitObjects(next);
+                setSelectedIds([merged.id]);
+              }}
               onConvertToFormula={() => void handleConvertToFormula()}
               onRemoveImageBackground={() => {
                 if (selectedObjects.length === 1 && selectedObjects[0].type === 'image') {

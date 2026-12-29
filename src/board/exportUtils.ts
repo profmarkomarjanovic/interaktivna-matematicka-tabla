@@ -1,4 +1,5 @@
 import { formatSrNumber } from '../i18n';
+import { getSegmentExtensions } from './geometry';
 import { renderBackground, renderBoardObjects } from './renderer';
 import { BackgroundType, BoardObject, BoardPage, Camera, PX_PER_CM } from './types';
 
@@ -78,17 +79,54 @@ export function exportPageToSvg(
         );
       }
     } else if (obj.type === 'segment') {
+      const dx = obj.x2 - obj.x1;
+      const dy = obj.y2 - obj.y1;
+      const len = Math.hypot(dx, dy);
+      const { extendStart, extendEnd } = getSegmentExtensions(obj);
+      let sx = obj.x1;
+      let sy = obj.y1;
+      let ex = obj.x2;
+      let ey = obj.y2;
+      if (extendStart && len > 0.1) {
+        sx = obj.x1 - (dx / len) * 5000;
+        sy = obj.y1 - (dy / len) * 5000;
+      }
+      if (extendEnd && len > 0.1) {
+        ex = obj.x1 + (dx / len) * 5000;
+        ey = obj.y1 + (dy / len) * 5000;
+      }
       parts.push(
-        `<line x1="${obj.x1}" y1="${obj.y1}" x2="${obj.x2}" y2="${obj.y2}" stroke="${obj.color}" stroke-width="${obj.width}" stroke-linecap="round"${dash} />`
+        `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="${obj.color}" stroke-width="${obj.width}" stroke-linecap="round"${dash} />`
       );
+      if (obj.showEndpoints) {
+        const dotR = Math.max(3.5, obj.width * 1.35);
+        if (!extendStart) {
+          parts.push(`<circle cx="${obj.x1}" cy="${obj.y1}" r="${dotR}" fill="${obj.color}" />`);
+        }
+        if (!extendEnd && obj.kind !== 'arrow') {
+          parts.push(`<circle cx="${obj.x2}" cy="${obj.y2}" r="${dotR}" fill="${obj.color}" />`);
+        }
+      }
       if (obj.showLength) {
-        const len = Math.hypot(obj.x2 - obj.x1, obj.y2 - obj.y1);
         const cmVal = formatSrNumber(len / PX_PER_CM, 1);
         const mx = (obj.x1 + obj.x2) / 2;
         const my = (obj.y1 + obj.y2) / 2 - 12;
         parts.push(
           `<text x="${mx}" y="${my}" fill="${obj.color}" font-family="sans-serif" font-size="13" text-anchor="middle">${cmVal} cm</text>`
         );
+      }
+    } else if (obj.type === 'polyline' && obj.points.length >= 2) {
+      const pts = obj.points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+      parts.push(
+        obj.closed
+          ? `<polygon points="${pts}" fill="none" stroke="${obj.color}" stroke-width="${obj.width}"${dash} />`
+          : `<polyline points="${pts}" fill="none" stroke="${obj.color}" stroke-width="${obj.width}" stroke-linecap="round" stroke-linejoin="round"${dash} />`
+      );
+      if (obj.showEndpoints) {
+        const dotR = Math.max(3.5, obj.width * 1.35);
+        for (const p of obj.points) {
+          parts.push(`<circle cx="${p.x}" cy="${p.y}" r="${dotR}" fill="${obj.color}" />`);
+        }
       }
     } else if (obj.type === 'circle') {
       parts.push(

@@ -1,9 +1,10 @@
 import React from 'react';
-import { Copy, Edit3, Sigma, Trash2, Wand2 } from 'lucide-react';
-import { getSelectionBounds, worldToScreen } from '../board/geometry';
+import { Copy, Edit3, Link2, Sigma, Trash2, Wand2 } from 'lucide-react';
+import { getSegmentExtensions, getSelectionBounds, worldToScreen } from '../board/geometry';
 import { DEFAULT_TEXT_STYLE, TextStyleState } from '../board/textStyles';
-import { BoardObject, Camera, PointObj, TextObj } from '../board/types';
+import { BoardObject, Camera, PointObj, PolylineObj, SegmentObj, TextObj } from '../board/types';
 import { Translations } from '../i18n';
+import { SegmentIcon } from './SegmentIcon';
 import { TextFormatBar } from './TextFormatBar';
 
 interface FloatingContextBarProps {
@@ -14,6 +15,11 @@ interface FloatingContextBarProps {
   onChangeColor: (color: string) => void;
   onChangeWidth: (width: number) => void;
   onToggleDashed: () => void;
+  onToggleEndpoints?: () => void;
+  onToggleExtendStart?: () => void;
+  onToggleExtendEnd?: () => void;
+  onToggleFullLine?: () => void;
+  onMergeSegments?: () => void;
   onChangeTextStyle?: (patch: Partial<TextStyleState>) => void;
   onEditText?: (obj: TextObj) => void;
   onUpdatePointLabel?: (id: string, label: string, subIndex?: string) => void;
@@ -31,6 +37,11 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
   onChangeColor,
   onChangeWidth,
   onToggleDashed,
+  onToggleEndpoints,
+  onToggleExtendStart,
+  onToggleExtendEnd,
+  onToggleFullLine,
+  onMergeSegments,
   onChangeTextStyle,
   onEditText,
   onUpdatePointLabel,
@@ -50,6 +61,22 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
     selectedObjects.length === 1 && selectedObjects[0].type === 'point'
       ? (selectedObjects[0] as PointObj)
       : null;
+  const singleLinear =
+    selectedObjects.length === 1 &&
+    ((selectedObjects[0].type === 'segment' && selectedObjects[0].kind !== 'arrow') ||
+      selectedObjects[0].type === 'polyline')
+      ? (selectedObjects[0] as SegmentObj | PolylineObj)
+      : null;
+  const linearExt = singleLinear
+    ? singleLinear.type === 'segment'
+      ? getSegmentExtensions(singleLinear)
+      : { extendStart: Boolean(singleLinear.extendStart), extendEnd: Boolean(singleLinear.extendEnd) }
+    : null;
+  const canMergeSegments =
+    selectedObjects.length >= 2 &&
+    selectedObjects.every(
+      (o) => (o.type === 'segment' && o.kind !== 'arrow') || o.type === 'polyline'
+    );
   const plainTextObjects = selectedObjects.filter(
     (o): o is TextObj => o.type === 'text' && !o.isKatex
   );
@@ -182,6 +209,85 @@ export const FloatingContextBar: React.FC<FloatingContextBarProps> = ({
           >
             ---
           </button>
+
+          {/* Segment / Polyline endpoints & ray/line toggles */}
+          {singleLinear && linearExt && (
+            <div className="flex items-center gap-0.5 pl-1.5 border-l border-slate-200">
+              {onToggleEndpoints && (
+                <button
+                  type="button"
+                  onClick={onToggleEndpoints}
+                  title={t.showEndpoints}
+                  className={`px-1.5 py-1 rounded-lg flex items-center justify-center transition ${
+                    singleLinear.showEndpoints
+                      ? 'bg-blue-100 text-blue-700'
+                      : 'hover:bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  <SegmentIcon className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {(singleLinear.type === 'segment' || !singleLinear.closed) && (
+                <>
+                  {onToggleExtendStart && (
+                    <button
+                      type="button"
+                      onClick={onToggleExtendStart}
+                      title={t.extendStartRay}
+                      className={`px-1.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                        linearExt.extendStart
+                          ? 'bg-blue-100 text-blue-700'
+                          : 'hover:bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      ←●
+                    </button>
+                  )}
+                  {onToggleExtendEnd && (
+                    <button
+                      type="button"
+                      onClick={onToggleExtendEnd}
+                      title={t.extendEndRay}
+                      className={`px-1.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                        linearExt.extendEnd
+                          ? 'bg-blue-100 text-blue-700'
+                          : 'hover:bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      ●→
+                    </button>
+                  )}
+                  {onToggleFullLine && (
+                    <button
+                      type="button"
+                      onClick={onToggleFullLine}
+                      title={t.makeFullLine}
+                      className={`px-1.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                        linearExt.extendStart && linearExt.extendEnd
+                          ? 'bg-blue-100 text-blue-700'
+                          : 'hover:bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      ↔
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Merge 2+ segments/polylines */}
+          {canMergeSegments && onMergeSegments && (
+            <button
+              type="button"
+              onClick={onMergeSegments}
+              title={t.mergeSegments}
+              className="px-2 py-1 rounded-lg bg-blue-600 text-white hover:bg-blue-700 text-xs font-semibold flex items-center gap-1 transition"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              <span>{t.mergeSegments}</span>
+            </button>
+          )}
         </>
       )}
 

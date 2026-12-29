@@ -5,7 +5,6 @@ import {
   Copy,
   Eraser,
   Hand,
-  Minus,
   MousePointer2,
   Pen,
   Redo2,
@@ -18,6 +17,7 @@ import {
 } from 'lucide-react';
 import { ToolType } from '../board/types';
 import { Translations } from '../i18n';
+import { SegmentIcon } from './SegmentIcon';
 
 interface RadialMenuProps {
   x: number;
@@ -84,7 +84,7 @@ export const RadialMenu: React.FC<RadialMenuProps> = ({
     { tool: 'select', label: t.select.split(' ')[0], icon: <MousePointer2 className="w-4 h-4" /> },
     { tool: 'pen', label: t.pen.split(' ')[0], icon: <Pen className="w-4 h-4" /> },
     { tool: 'eraser', label: t.eraser.split(' ')[0], icon: <Eraser className="w-4 h-4" /> },
-    { tool: 'segment', label: t.segment.split(' ')[0], icon: <Minus className="w-4 h-4" /> },
+    { tool: 'segment', label: t.segment.split(' ')[0], icon: <SegmentIcon className="w-4 h-4" /> },
     { tool: 'arrow', label: t.arrow.split(' ')[0], icon: <ArrowUpRight className="w-4 h-4" /> },
     { tool: 'rectangle', label: t.rectangle.split(' ')[0], icon: <Square className="w-4 h-4" /> },
     { tool: 'circle', label: t.circle.split(' ')[0], icon: <Circle className="w-4 h-4" /> },

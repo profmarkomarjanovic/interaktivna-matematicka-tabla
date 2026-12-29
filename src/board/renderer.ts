@@ -1,5 +1,11 @@
 import { formatSrNumber } from '../i18n';
-import { AlignmentGuide, getEditableVertices, getSelectionBounds } from './geometry';
+import {
+  AlignmentGuide,
+  getEditableVertices,
+  getSegmentExtendHandles,
+  getSegmentExtensions,
+  getSelectionBounds,
+} from './geometry';
 import {
   BBox,
   BackgroundType,
@@ -268,12 +274,12 @@ function renderSingleBoardObject(
       let ex = obj.x2;
       let ey = obj.y2;
 
-      if (obj.kind === 'ray' && len > 0.1) {
-        ex = obj.x1 + (dx / len) * 5000;
-        ey = obj.y1 + (dy / len) * 5000;
-      } else if (obj.kind === 'line' && len > 0.1) {
+      const { extendStart, extendEnd } = getSegmentExtensions(obj);
+      if (extendStart && len > 0.1) {
         sx = obj.x1 - (dx / len) * 5000;
         sy = obj.y1 - (dy / len) * 5000;
+      }
+      if (extendEnd && len > 0.1) {
         ex = obj.x1 + (dx / len) * 5000;
         ey = obj.y1 + (dy / len) * 5000;
       }
@@ -282,6 +288,23 @@ function renderSingleBoardObject(
       ctx.moveTo(sx, sy);
       ctx.lineTo(ex, ey);
       ctx.stroke();
+
+      if (obj.showEndpoints) {
+        const dotR = Math.max(3.5, obj.width * 1.35);
+        ctx.save();
+        ctx.fillStyle = obj.color;
+        if (!extendStart) {
+          ctx.beginPath();
+          ctx.arc(obj.x1, obj.y1, dotR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (!extendEnd && obj.kind !== 'arrow') {
+          ctx.beginPath();
+          ctx.arc(obj.x2, obj.y2, dotR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
 
       if (obj.kind === 'arrow' && len > 1) {
         ctx.setLineDash([]);
@@ -439,6 +462,79 @@ function renderSingleBoardObject(
           ctx.fill();
         }
         ctx.stroke();
+      }
+    } else if (obj.type === 'polyline') {
+      if (obj.points.length >= 2) {
+        const pts = obj.points;
+        const first = pts[0];
+        const second = pts[1];
+        const prevLast = pts[pts.length - 2];
+        const last = pts[pts.length - 1];
+
+        let startPt = first;
+        if (!obj.closed && obj.extendStart) {
+          const dx = first.x - second.x;
+          const dy = first.y - second.y;
+          const len = Math.hypot(dx, dy);
+          if (len > 0.1) {
+            startPt = { x: first.x + (dx / len) * 5000, y: first.y + (dy / len) * 5000 };
+          }
+        }
+
+        let endPt = last;
+        if (!obj.closed && obj.extendEnd) {
+          const dx = last.x - prevLast.x;
+          const dy = last.y - prevLast.y;
+          const len = Math.hypot(dx, dy);
+          if (len > 0.1) {
+            endPt = { x: last.x + (dx / len) * 5000, y: last.y + (dy / len) * 5000 };
+          }
+        }
+
+        ctx.beginPath();
+        ctx.moveTo(startPt.x, startPt.y);
+        for (let i = 1; i < pts.length - 1; i++) {
+          ctx.lineTo(pts[i].x, pts[i].y);
+        }
+        ctx.lineTo(endPt.x, endPt.y);
+        if (obj.closed) ctx.closePath();
+        ctx.stroke();
+
+        if (obj.showEndpoints) {
+          const dotR = Math.max(3.5, obj.width * 1.35);
+          ctx.save();
+          ctx.fillStyle = obj.color;
+          for (let i = 0; i < pts.length; i++) {
+            if (!obj.closed && i === 0 && obj.extendStart) continue;
+            if (!obj.closed && i === pts.length - 1 && obj.extendEnd) continue;
+            ctx.beginPath();
+            ctx.arc(pts[i].x, pts[i].y, dotR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        if (obj.showLength) {
+          const count = obj.closed ? pts.length : pts.length - 1;
+          ctx.font = '600 13px Inter, sans-serif';
+          ctx.fillStyle = obj.color;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          for (let i = 0; i < count; i++) {
+            const a = pts[i];
+            const b = pts[(i + 1) % pts.length];
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const len = Math.hypot(dx, dy);
+            if (len > 10) {
+              const mx = (a.x + b.x) / 2;
+              const my = (a.y + b.y) / 2;
+              const nx = -dy / len;
+              const ny = dx / len;
+              ctx.fillText(`${formatSrNumber(len / PX_PER_CM, 1)} cm`, mx + nx * 16, my + ny * 16);
+            }
+          }
+        }
       }
     } else if (obj.type === 'dimension') {
       const dx = obj.x2 - obj.x1;
@@ -726,9 +822,10 @@ export function renderSelectionOverlay(
       }
     }
 
-    // Vertex / endpoint handles for single segment/polygon/angle
+    // Vertex / endpoint handles for single segment/polyline/polygon/angle
     if (selectedObjects.length === 1) {
-      const verts = getEditableVertices(selectedObjects[0]);
+      const single = selectedObjects[0];
+      const verts = getEditableVertices(single);
       for (const v of verts) {
         const vx = v.x * cam.zoom + cam.x;
         const vy = v.y * cam.zoom + cam.y;
@@ -739,6 +836,28 @@ export function renderSelectionOverlay(
         ctx.arc(vx, vy, 5.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+      }
+
+      // Collinear directional extension handles for segment / open polyline
+      const extHandles = getSegmentExtendHandles(single, cam.zoom);
+      for (const eh of extHandles) {
+        const hx = eh.pt.x * cam.zoom + cam.x;
+        const hy = eh.pt.y * cam.zoom + cam.y;
+        const ang = Math.atan2(eh.dir.y, eh.dir.x);
+        ctx.save();
+        ctx.translate(hx, hy);
+        ctx.rotate(ang);
+        ctx.fillStyle = '#2563eb';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(6, 0);
+        ctx.lineTo(-4, -5);
+        ctx.lineTo(-4, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
       }
     }
   }

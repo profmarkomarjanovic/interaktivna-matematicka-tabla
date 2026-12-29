@@ -2,15 +2,19 @@ import { describe, expect, it } from 'vitest';
 import {
   createRegularPolygonPoints,
   getEditableVertices,
+  getSegmentExtensions,
   hitTestObject,
   marqueeIntersects,
+  mergeSegments,
   normalizeRect,
+  projectPointCollinear,
   rotateObjectAround,
   scaleObjectInBounds,
   screenToWorld,
   snapAnglePoint,
   translateObject,
   updateEditableVertex,
+  withSegmentExtensions,
   worldToScreen,
   zoomAtScreenPoint,
 } from '../geometry';
@@ -288,5 +292,66 @@ describe('Radial Menu & Custom Shortcuts', () => {
         { ...idleCtx, customBindings: { 'radial-menu': 'F2', 'tool:pen': 'F3' } }
       )
     ).toEqual({ type: 'tool', tool: 'pen' });
+  });
+});
+
+describe('Segment Extensions, Collinear Stretch, and Merging', () => {
+  const baseSeg: SegmentObj = {
+    id: 'seg1',
+    type: 'segment',
+    kind: 'segment',
+    x1: 0,
+    y1: 0,
+    x2: 100,
+    y2: 0,
+    color: '#0f172a',
+    width: 3,
+    showEndpoints: true,
+  };
+
+  it('toggles start ray, end ray, and full line extensions with matching hit-testing', () => {
+    const startRay = withSegmentExtensions(baseSeg, true, false);
+    expect(startRay.kind).toBe('ray');
+    expect(getSegmentExtensions(startRay)).toEqual({ extendStart: true, extendEnd: false });
+    expect(hitTestObject({ x: -200, y: 0 }, startRay, 4)).toBe(true);
+    expect(hitTestObject({ x: 200, y: 0 }, startRay, 4)).toBe(false);
+
+    const endRay = withSegmentExtensions(baseSeg, false, true);
+    expect(hitTestObject({ x: -200, y: 0 }, endRay, 4)).toBe(false);
+    expect(hitTestObject({ x: 200, y: 0 }, endRay, 4)).toBe(true);
+
+    const fullLine = withSegmentExtensions(baseSeg, true, true);
+    expect(fullLine.kind).toBe('line');
+    expect(hitTestObject({ x: -200, y: 0 }, fullLine, 4)).toBe(true);
+    expect(hitTestObject({ x: 200, y: 0 }, fullLine, 4)).toBe(true);
+  });
+
+  it('extends a segment strictly in the same direction with projectPointCollinear', () => {
+    const pEnd = projectPointCollinear({ x: 0, y: 0 }, { x: 100, y: 100 }, 'end', { x: 250, y: 150 });
+    expect(pEnd.x).toBeCloseTo(200, 5);
+    expect(pEnd.y).toBeCloseTo(200, 5);
+
+    const pStart = projectPointCollinear({ x: 0, y: 0 }, { x: 100, y: 0 }, 'start', { x: -50, y: 80 });
+    expect(pStart.x).toBeCloseTo(-50, 5);
+    expect(pStart.y).toBeCloseTo(0, 5);
+  });
+
+  it('merges collinear touching segments into a single SegmentObj and angled segments into a PolylineObj', () => {
+    const s1: SegmentObj = { ...baseSeg, id: 'a', x1: 0, y1: 0, x2: 50, y2: 0 };
+    const s2: SegmentObj = { ...baseSeg, id: 'b', x1: 52, y1: 0, x2: 120, y2: 0 };
+    const mergedCollinear = mergeSegments([s1, s2], 'm1');
+    expect(mergedCollinear?.type).toBe('segment');
+    if (mergedCollinear?.type === 'segment') {
+      expect(mergedCollinear.x1).toBe(0);
+      expect(mergedCollinear.x2).toBe(120);
+    }
+
+    const s3: SegmentObj = { ...baseSeg, id: 'c', x1: 100, y1: 0, x2: 100, y2: 80 };
+    const mergedAngled = mergeSegments([baseSeg, s3], 'm2');
+    expect(mergedAngled?.type).toBe('polyline');
+    if (mergedAngled?.type === 'polyline') {
+      expect(mergedAngled.points).toHaveLength(3);
+      expect(mergedAngled.points[2]).toEqual({ x: 100, y: 80 });
+    }
   });
 });
