@@ -88,6 +88,7 @@ export interface Translations {
   extendEndRay: string;
   makeFullLine: string;
   mergeSegments: string;
+  splitSegments: string;
   tickMarks: string;
   // Pen options
   color: string;
@@ -246,6 +247,7 @@ export const translations: Record<ScriptType, Translations> = {
     extendEndRay: 'Полуправа (крај)',
     makeFullLine: 'Права (обе стране)',
     mergeSegments: 'Споји дужи',
+    splitSegments: 'Раздвоји дужи',
     tickMarks: 'Ознаке једнакости',
     color: 'Боја',
     thickness: 'Дебљина',
@@ -394,6 +396,7 @@ export const translations: Record<ScriptType, Translations> = {
     extendEndRay: 'Poluprava (kraj)',
     makeFullLine: 'Prava (obe strane)',
     mergeSegments: 'Spoji duži',
+    splitSegments: 'Razdvoji duži',
     tickMarks: 'Oznake jednakosti',
     color: 'Boja',
     thickness: 'Debljina',

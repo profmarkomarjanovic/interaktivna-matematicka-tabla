@@ -1303,3 +1303,89 @@ export function mergeSegments(
     closed,
   };
 }
+
+/**
+ * Splits a PolylineObj into individual SegmentObj items, or splits a single
+ * SegmentObj at its midpoint into two SegmentObj items.
+ */
+export function splitLinearObject(
+  obj: SegmentObj | PolylineObj,
+  idPrefix: string
+): SegmentObj[] {
+  const baseProps = {
+    color: obj.color,
+    width: obj.width,
+    dashed: obj.dashed,
+    strokeStyle: obj.strokeStyle,
+    opacity: obj.opacity,
+    showEndpoints: obj.showEndpoints,
+    showLength: obj.showLength,
+  };
+
+  if (obj.type === 'segment') {
+    const mx = (obj.x1 + obj.x2) / 2;
+    const my = (obj.y1 + obj.y2) / 2;
+    const { extendStart, extendEnd } = getSegmentExtensions(obj);
+    const first = withSegmentExtensions(
+      {
+        ...baseProps,
+        id: `${idPrefix}-0`,
+        type: 'segment',
+        kind: 'segment',
+        x1: obj.x1,
+        y1: obj.y1,
+        x2: mx,
+        y2: my,
+        tickMarks: obj.tickMarks,
+      },
+      extendStart,
+      false
+    );
+    const second = withSegmentExtensions(
+      {
+        ...baseProps,
+        id: `${idPrefix}-1`,
+        type: 'segment',
+        kind: 'segment',
+        x1: mx,
+        y1: my,
+        x2: obj.x2,
+        y2: obj.y2,
+        tickMarks: obj.tickMarks,
+      },
+      false,
+      extendEnd
+    );
+    return [first, second];
+  }
+
+  const pts = obj.points;
+  if (pts.length < 2) return [];
+  const count = obj.closed ? pts.length : pts.length - 1;
+  const result: SegmentObj[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const extStart = !obj.closed && i === 0 && Boolean(obj.extendStart);
+    const extEnd = !obj.closed && i === count - 1 && Boolean(obj.extendEnd);
+    result.push(
+      withSegmentExtensions(
+        {
+          ...baseProps,
+          id: `${idPrefix}-${i}`,
+          type: 'segment',
+          kind: 'segment',
+          x1: a.x,
+          y1: a.y,
+          x2: b.x,
+          y2: b.y,
+        },
+        extStart,
+        extEnd
+      )
+    );
+  }
+
+  return result;
+}
