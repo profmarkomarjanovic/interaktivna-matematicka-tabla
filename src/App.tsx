@@ -1,9 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowRight,
   ChevronLeft,
   ChevronRight,
-  Circle,
   ClipboardPaste,
   Compass,
   Download,
@@ -13,15 +11,11 @@ import {
   FileJson,
   FolderOpen,
   Grid,
-  Hand,
   HelpCircle,
-  Hexagon,
   Image as ImageIcon,
   Layers,
   Magnet,
   Maximize,
-  MousePointer,
-  PenTool,
   Play,
   Pause,
   Plus,
@@ -34,18 +28,14 @@ import {
   SkipForward,
   Sliders,
   Sparkles,
-  Square,
   Triangle,
-  Type,
   Undo2,
   Upload,
   Wand2,
   ZoomIn,
   ZoomOut,
   Trash2,
-  Sigma,
   Info,
-  CornerUpRight,
 } from 'lucide-react';
 import { APPLET_REGISTRY } from './applets/registry';
 import { AppletContainer } from './applets/AppletContainer';
@@ -67,6 +57,7 @@ import {
   getSegmentExtensions,
   getSelectionBounds,
   hitTestObject,
+  lassoIntersects,
   marqueeIntersects,
   mergeSegments,
   normalizeRect,
@@ -107,9 +98,11 @@ import { isEditableElement, resolveKeyAction } from './board/keyboard';
 import {
   getBBoxHandles,
   HandleKind,
+  LaserTrailPoint,
   renderBackground,
   renderBoardObjects,
   renderEraserCursor,
+  renderLaserTrail,
   renderSelectionOverlay,
   renderSnapIndicator,
 } from './board/renderer';
@@ -137,6 +130,7 @@ import {
 import { formatSrNumber, ScriptType, translations } from './i18n';
 import { defaultMathRecognizer } from './services/mathRecognizer';
 import {
+  DEFAULT_CUSTOM_COLORS,
   formatHoldKeyLabel,
   isModifierHoldKey,
   loadShortcutSettings,
@@ -165,12 +159,10 @@ import {
 } from './board/penSettings';
 import { PenSettingsModal } from './tools/PenSettingsModal';
 import { RadialMenu } from './tools/RadialMenu';
-import { SegmentIcon } from './tools/SegmentIcon';
 import { ShortcutsModal } from './tools/ShortcutsModal';
+import { ToolIcon } from './tools/ToolIcons';
 
 const STORAGE_KEY = 'interaktivna-matematicka-tabla-v1';
-
-const COLORS = ['#0f172a', '#2563eb', '#dc2626', '#16a34a', '#9333ea', '#ea580c'];
 
 function createDefaultPage(index: number, script: ScriptType): BoardPage {
   return {
@@ -226,6 +218,10 @@ type SelectDragState =
       kind: 'marquee';
       startWorld: Vec2;
       currentWorld: Vec2;
+    }
+  | {
+      kind: 'lasso';
+      points: Vec2[];
     };
 
 export function App() {
@@ -318,6 +314,40 @@ export function App() {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [radialMenu, setRadialMenu] = useState<{ x: number; y: number } | null>(null);
   const [shortcutSettings, setShortcutSettings] = useState<ShortcutSettings>(() => loadShortcutSettings());
+  const activePalette = useMemo(
+    () =>
+      shortcutSettings.customColors?.length >= 6
+        ? shortcutSettings.customColors
+        : DEFAULT_CUSTOM_COLORS,
+    [shortcutSettings.customColors]
+  );
+  const [laserColor, setLaserColor] = useState<string>('#ef4444');
+  const laserTrailRef = useRef<LaserTrailPoint[]>([]);
+  const laserAnimFrameRef = useRef<number | null>(null);
+  const [laserTick, setLaserTick] = useState<number>(0);
+  const startLaserLoop = useCallback(() => {
+    if (laserAnimFrameRef.current !== null) return;
+    const step = () => {
+      const now = performance.now();
+      laserTrailRef.current = laserTrailRef.current.filter((p) => now - p.time < 1100);
+      setLaserTick((t) => (t + 1) % 1000000);
+      if (laserTrailRef.current.length > 0) {
+        laserAnimFrameRef.current = requestAnimationFrame(step);
+      } else {
+        laserAnimFrameRef.current = null;
+      }
+    };
+    laserAnimFrameRef.current = requestAnimationFrame(step);
+  }, []);
+  const holdToolSessionRef = useRef<{
+    targetTool: ToolType;
+    key: string;
+    code: string;
+    startTime: number;
+    usedPointer: boolean;
+    returnTool: ToolType;
+  } | null>(null);
+  const [holdToolActive, setHoldToolActive] = useState<ToolType | null>(null);
   const lastPointerClientRef = useRef<Vec2>({
     x: typeof window !== 'undefined' ? window.innerWidth / 2 : 400,
     y: typeof window !== 'undefined' ? window.innerHeight / 2 : 300,
@@ -377,6 +407,8 @@ export function App() {
   const [convertingBounds, setConvertingBounds] = useState<BBox | null>(null);
   const [alignmentGuides, setAlignmentGuides] = useState<AlignmentGuide[]>([]);
   const [marqueeRect, setMarqueeRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const [lassoPoints, setLassoPoints] = useState<Vec2[] | null>(null);
+  const [selectMode, setSelectMode] = useState<'lasso' | 'rect'>('lasso');
   const [isSpaceHeld, setIsSpaceHeld] = useState<boolean>(false);
   const [isEraseHold, setIsEraseHold] = useState<boolean>(false);
   const [bgRemovalImageId, setBgRemovalImageId] = useState<string | null>(null);
@@ -729,7 +761,20 @@ export function App() {
       e.preventDefault();
       switch (action.type) {
         case 'tool':
-          if (action.tool) switchTool(action.tool);
+          if (action.tool) {
+            if (tool === 'pen' && action.tool !== 'pen' && !holdToolSessionRef.current) {
+              holdToolSessionRef.current = {
+                targetTool: action.tool,
+                key: e.key,
+                code: e.code,
+                startTime: Date.now(),
+                usedPointer: false,
+                returnTool: 'pen',
+              };
+              setHoldToolActive(action.tool);
+            }
+            switchTool(action.tool);
+          }
           break;
         case 'toggle-ruler':
           setInstruments((prev) => ({
@@ -783,7 +828,10 @@ export function App() {
         }
         case 'color': {
           const idx = action.colorIndex ?? 0;
-          if (COLORS[idx]) setColor(COLORS[idx]);
+          if (activePalette[idx]) {
+            setColor(activePalette[idx]);
+            if (tool === 'laser') setLaserColor(activePalette[idx]);
+          }
           break;
         }
         case 'width':
@@ -810,6 +858,34 @@ export function App() {
       }
     };
 
+    const finalizeInProgressOnHoldRelease = () => {
+      if (eraseSessionRef.current) {
+        const session = eraseSessionRef.current;
+        eraseSessionRef.current = null;
+        isDrawingRef.current = false;
+        if (session.changed) {
+          setUndoStack((prev) => [...prev.slice(-49), session.initialObjects]);
+          setRedoStack([]);
+        }
+      }
+      if (selectDragRef.current) {
+        const drag = selectDragRef.current;
+        selectDragRef.current = null;
+        setAlignmentGuides([]);
+        if (drag.kind === 'lasso' && drag.points.length >= 3) {
+          const hits = currentPage.objects
+            .filter((o) => lassoIntersects(drag.points, o))
+            .map((o) => o.id);
+          setSelectedIds(hits);
+        }
+        setLassoPoints(null);
+        setMarqueeRect(null);
+      }
+      if (isPanningRef.current) {
+        isPanningRef.current = null;
+      }
+    };
+
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') {
         isSpaceDownRef.current = false;
@@ -818,6 +894,25 @@ export function App() {
       if (shortcutSettings.eraserHoldKey && matchesHoldKey(e, shortcutSettings.eraserHoldKey)) {
         isEraseHoldRef.current = false;
         setIsEraseHold(false);
+        finalizeInProgressOnHoldRelease();
+      }
+      const hold = holdToolSessionRef.current;
+      if (hold) {
+        const releasedMatch =
+          e.key.toLowerCase() === hold.key.toLowerCase() ||
+          e.code === hold.code ||
+          e.key === 'Alt' ||
+          e.key === 'Control' ||
+          e.key === 'Shift' ||
+          e.key === 'Meta';
+        if (releasedMatch) {
+          holdToolSessionRef.current = null;
+          setHoldToolActive(null);
+          if (hold.usedPointer || Date.now() - hold.startTime >= 180) {
+            finalizeInProgressOnHoldRelease();
+            switchTool(hold.returnTool);
+          }
+        }
       }
     };
 
@@ -826,6 +921,13 @@ export function App() {
       setIsSpaceHeld(false);
       isEraseHoldRef.current = false;
       setIsEraseHold(false);
+      if (holdToolSessionRef.current) {
+        const ret = holdToolSessionRef.current.returnTool;
+        holdToolSessionRef.current = null;
+        setHoldToolActive(null);
+        finalizeInProgressOnHoldRelease();
+        switchTool(ret);
+      }
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -1033,7 +1135,8 @@ export function App() {
         marqueeRect,
         alignmentGuides,
         canvasSize.width,
-        canvasSize.height
+        canvasSize.height,
+        lassoPoints
       );
     }
 
@@ -1073,6 +1176,16 @@ export function App() {
       renderEraserCursor(ctx, hoverWorld, eraserSize, currentPage.camera);
     }
 
+    if (laserTrailRef.current.length > 0) {
+      renderLaserTrail(
+        ctx,
+        laserTrailRef.current,
+        laserColor,
+        currentPage.camera,
+        performance.now()
+      );
+    }
+
     ctx.restore();
   }, [
     canvasSize,
@@ -1089,12 +1202,15 @@ export function App() {
     hasPointerHovered,
     hoverWorld,
     eraserSize,
+    lassoPoints,
     marqueeRect,
     alignmentGuides,
     polygonPts,
     color,
     lineWidth,
     currentSnap,
+    laserColor,
+    laserTick,
   ]);
 
   useEffect(() => {
@@ -1149,6 +1265,9 @@ export function App() {
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     lastPointerClientRef.current = { x: e.clientX, y: e.clientY };
+    if (holdToolSessionRef.current) {
+      holdToolSessionRef.current.usedPointer = true;
+    }
     setContextMenu(null);
     setRadialMenu(null);
 
@@ -1409,11 +1528,19 @@ export function App() {
         }
       } else {
         if (!e.shiftKey) setSelectedIds([]);
-        selectDragRef.current = {
-          kind: 'marquee',
-          startWorld: rawWorld,
-          currentWorld: rawWorld,
-        };
+        if (selectMode === 'lasso') {
+          selectDragRef.current = {
+            kind: 'lasso',
+            points: [rawWorld],
+          };
+          setLassoPoints([rawWorld]);
+        } else {
+          selectDragRef.current = {
+            kind: 'marquee',
+            startWorld: rawWorld,
+            currentWorld: rawWorld,
+          };
+        }
         e.currentTarget.setPointerCapture(e.pointerId);
       }
       return;
@@ -1468,8 +1595,19 @@ export function App() {
     drawOriginRef.current = pt;
     e.currentTarget.setPointerCapture(e.pointerId);
 
-    if (tool === 'pen') {
-      const isPenPressureActive = e.pointerType === 'pen' && penSettings.pressureEnabled;
+    if (tool === 'laser') {
+      laserTrailRef.current = [
+        ...laserTrailRef.current.filter((p) => performance.now() - p.time < 1100),
+        { x: rawWorld.x, y: rawWorld.y, time: performance.now() },
+      ];
+      startLaserLoop();
+      return;
+    }
+
+    if (tool === 'pen' || tool === 'highlighter') {
+      const isHighlight = tool === 'highlighter';
+      const isPenPressureActive =
+        !isHighlight && e.pointerType === 'pen' && penSettings.pressureEnabled;
       const mappedPressure = isPenPressureActive
         ? applyPressureCurve(e.pressure || 0.5, penSettings)
         : undefined;
@@ -1493,8 +1631,9 @@ export function App() {
         points: freehandPointsRef.current,
         color,
         width: lineWidth,
-        dashed,
+        dashed: isHighlight ? false : dashed,
         isPenPressure: isPenPressureActive,
+        ...(isHighlight ? { isHighlighter: true } : {}),
         ...(isPenPressureActive
           ? {
               minWidthRatio: penSettings.minWidthRatio,
@@ -1754,6 +1893,15 @@ export function App() {
         return;
       }
 
+      if (drag.kind === 'lasso') {
+        const last = drag.points[drag.points.length - 1];
+        if (!last || dist(last, rawWorld) >= 3 / currentPage.camera.zoom) {
+          drag.points.push(rawWorld);
+          setLassoPoints([...drag.points]);
+        }
+        return;
+      }
+
       if (drag.kind === 'move') {
         let dx = rawWorld.x - drag.startWorld.x;
         let dy = rawWorld.y - drag.startWorld.y;
@@ -1902,7 +2050,17 @@ export function App() {
     const pt = snap.point;
     const origin = drawOriginRef.current;
 
-    if (tool === 'pen' && draftObject?.type === 'freehand') {
+    if (tool === 'laser') {
+      const now = performance.now();
+      laserTrailRef.current = [
+        ...laserTrailRef.current.filter((p) => now - p.time < 1100),
+        { x: rawWorld.x, y: rawWorld.y, time: now },
+      ];
+      startLaserLoop();
+      return;
+    }
+
+    if ((tool === 'pen' || tool === 'highlighter') && draftObject?.type === 'freehand') {
       const native = e.nativeEvent;
       const coalesced =
         e.pointerType === 'pen' &&
@@ -2088,6 +2246,14 @@ export function App() {
           setSelectedIds(e.shiftKey ? Array.from(new Set([...selectedIds, ...hits])) : hits);
         }
         setMarqueeRect(null);
+      } else if (drag.kind === 'lasso') {
+        if (drag.points.length >= 3) {
+          const hits = currentPage.objects
+            .filter((o) => lassoIntersects(drag.points, o))
+            .map((o) => o.id);
+          setSelectedIds(e.shiftKey ? Array.from(new Set([...selectedIds, ...hits])) : hits);
+        }
+        setLassoPoints(null);
       } else {
         // Commit transformed objects to Undo history cleanly
         const prevMap = new Map(
@@ -2311,32 +2477,27 @@ export function App() {
   const activeApplet = APPLET_REGISTRY.find((a) => a.id === activeAppletId) ?? null;
 
   const toolButtons: Array<{ id: ToolType; label: string; icon: React.ReactNode }> = [
-    { id: 'select', label: t.select, icon: <MousePointer className="w-5 h-5" /> },
-    { id: 'pan', label: t.pan, icon: <Hand className="w-5 h-5" /> },
-    { id: 'pen', label: t.pen, icon: <PenTool className="w-5 h-5" /> },
-    { id: 'eraser', label: t.eraser, icon: <Eraser className="w-5 h-5" /> },
-    { id: 'point', label: t.point, icon: <Circle className="w-3.5 h-3.5 fill-current" /> },
+    { id: 'select', label: t.select, icon: <ToolIcon tool="select" selectMode={selectMode} className="w-5 h-5" /> },
+    { id: 'pan', label: t.pan, icon: <ToolIcon tool="pan" className="w-5 h-5" /> },
+    { id: 'pen', label: t.pen, icon: <ToolIcon tool="pen" className="w-5 h-5" /> },
+    { id: 'highlighter', label: 'Marker (Highlighter)', icon: <ToolIcon tool="highlighter" className="w-5 h-5" /> },
+    { id: 'laser', label: 'Laserski pokazivač', icon: <ToolIcon tool="laser" className="w-5 h-5" /> },
+    { id: 'eraser', label: t.eraser, icon: <ToolIcon tool="eraser" className="w-5 h-5" /> },
+    { id: 'point', label: t.point, icon: <ToolIcon tool="point" className="w-5 h-5" /> },
     {
       id: 'segment',
       label: `${t.segment} / ${t.ray} / ${t.line}`,
-      icon: (
-        <div className="relative flex items-center justify-center">
-          <SegmentIcon className="w-5 h-5" />
-          <span className="absolute -bottom-1 -right-1.5 text-[8px] font-bold leading-none opacity-75">
-            →
-          </span>
-        </div>
-      ),
+      icon: <ToolIcon tool="segment" className="w-5 h-5" />,
     },
-    { id: 'arrow', label: t.arrow, icon: <ArrowRight className="w-5 h-5 -rotate-45" /> },
-    { id: 'angle', label: t.angleTool, icon: <CornerUpRight className="w-5 h-5" /> },
-    { id: 'circle', label: t.circle, icon: <Circle className="w-5 h-5" /> },
-    { id: 'ellipse', label: t.ellipse, icon: <Circle className="w-5 h-5 scale-y-75" /> },
-    { id: 'rectangle', label: t.rectangle, icon: <Square className="w-5 h-5" /> },
-    { id: 'polygon', label: t.polygon, icon: <Hexagon className="w-5 h-5" /> },
-    { id: 'dimension', label: t.dimension, icon: <Ruler className="w-5 h-5" /> },
-    { id: 'text', label: t.text, icon: <Type className="w-5 h-5" /> },
-    { id: 'katex', label: t.katex, icon: <Sigma className="w-5 h-5" /> },
+    { id: 'arrow', label: t.arrow, icon: <ToolIcon tool="arrow" className="w-5 h-5" /> },
+    { id: 'angle', label: t.angleTool, icon: <ToolIcon tool="angle" className="w-5 h-5" /> },
+    { id: 'circle', label: t.circle, icon: <ToolIcon tool="circle" className="w-5 h-5" /> },
+    { id: 'ellipse', label: t.ellipse, icon: <ToolIcon tool="ellipse" className="w-5 h-5" /> },
+    { id: 'rectangle', label: t.rectangle, icon: <ToolIcon tool="rectangle" className="w-5 h-5" /> },
+    { id: 'polygon', label: t.polygon, icon: <ToolIcon tool="polygon" className="w-5 h-5" /> },
+    { id: 'dimension', label: t.dimension, icon: <ToolIcon tool="dimension" className="w-5 h-5" /> },
+    { id: 'text', label: t.text, icon: <ToolIcon tool="text" className="w-5 h-5" /> },
+    { id: 'katex', label: t.katex, icon: <ToolIcon tool="katex" className="w-5 h-5" /> },
   ];
 
   const coordX = formatSrNumber(hoverWorld.x / PX_PER_CM, 1);
@@ -2851,6 +3012,67 @@ export function App() {
                 );
               })()}
 
+              {/* Laser Pointer Color when Laser tool is active */}
+              {tool === 'laser' && (
+                <div className="mt-2.5 p-2 rounded-xl bg-rose-50 border border-rose-200 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-rose-900">Boja lasera (Glow)</span>
+                    <input
+                      type="color"
+                      value={laserColor}
+                      onChange={(e) => setLaserColor(e.target.value)}
+                      className="w-6 h-6 rounded border border-rose-300 cursor-pointer bg-transparent p-0"
+                    />
+                  </div>
+                  <div className="flex gap-1.5">
+                    {['#ef4444', '#22c55e', '#3b82f6', '#eab308', '#ec4899', '#8b5cf6'].map((lc) => (
+                      <button
+                        key={lc}
+                        type="button"
+                        onClick={() => setLaserColor(lc)}
+                        style={{ backgroundColor: lc }}
+                        className={`w-5 h-5 rounded-full border ${
+                          laserColor === lc ? 'ring-2 ring-rose-500 border-white' : 'border-white/70'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Select Mode Quick-Pick (Lasso vs Rectangle) */}
+              {tool === 'select' && (
+                <div className="mt-2.5 p-2 rounded-xl bg-violet-50 border border-violet-200 space-y-1.5 text-xs">
+                  <div className="text-[11px] font-semibold text-violet-900">
+                    Način selekcije
+                  </div>
+                  <div className="flex gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setSelectMode('lasso')}
+                      className={`flex-1 py-1 rounded-lg font-semibold transition ${
+                        selectMode === 'lasso'
+                          ? 'bg-violet-600 text-white'
+                          : 'bg-white text-slate-700 hover:bg-violet-100'
+                      }`}
+                    >
+                      Laso
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectMode('rect')}
+                      className={`flex-1 py-1 rounded-lg font-semibold transition ${
+                        selectMode === 'rect'
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-white text-slate-700 hover:bg-blue-50'
+                      }`}
+                    >
+                      Pravougaonik
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Polygon Mode Quick-Pick when Polygon tool is active */}
               {tool === 'polygon' && (
                 <div className="mt-2.5 p-2 rounded-xl bg-blue-50 border border-blue-200 space-y-2 text-xs">
@@ -3062,11 +3284,15 @@ export function App() {
                 {t.color} & {t.thickness}
               </div>
               <div className="flex items-center gap-2">
-                {COLORS.map((c) => (
+                {activePalette.map((c, idx) => (
                   <button
-                    key={c}
+                    key={`${c}-${idx}`}
                     type="button"
-                    onClick={() => setColor(c)}
+                    title={`${shortcutSettings.bindings[`color:${idx}` as keyof typeof shortcutSettings.bindings] ?? ''} (${c})`}
+                    onClick={() => {
+                      setColor(c);
+                      if (tool === 'laser') setLaserColor(c);
+                    }}
                     style={{ backgroundColor: c }}
                     className={`w-7 h-7 rounded-full border-2 transition ${
                       color === c ? 'border-blue-500 scale-110 ring-2 ring-blue-200' : 'border-white shadow-xs'
@@ -3551,12 +3777,14 @@ export function App() {
               />
             )}
 
-          {(isEraseHold || isPenBarrelEraseHold) && (
+          {(isEraseHold || isPenBarrelEraseHold || holdToolActive) && (
             <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-full bg-slate-900/85 text-white text-[11px] font-semibold shadow-md backdrop-blur-xs flex items-center gap-1.5">
               <Eraser className="w-3.5 h-3.5 text-amber-300" />
               <span>
                 {isPenBarrelEraseHold ? (
                   'Gumica aktivna (dugme na olovci)'
+                ) : holdToolActive ? (
+                  `Privremeni alat: ${holdToolActive} — pusti taster za pisanje`
                 ) : (
                   <>
                     Gumica aktivna — pusti{' '}
@@ -3604,7 +3832,7 @@ export function App() {
             <InlineTextEditor
               editor={inlineEditor}
               camera={currentPage.camera}
-              colors={COLORS}
+              colors={activePalette}
               t={t}
               onValueChange={handleInlineValueChange}
               onStyleChange={handleInlineStyleChange}
@@ -3618,7 +3846,7 @@ export function App() {
             <FloatingContextBar
               selectedObjects={selectedObjects}
               camera={currentPage.camera}
-              colors={COLORS}
+              colors={activePalette}
               t={t}
               onChangeColor={(c) => {
                 const set = new Set(selectedIds);
@@ -3866,8 +4094,10 @@ export function App() {
               x={radialMenu.x}
               y={radialMenu.y}
               activeTool={tool}
+              selectMode={selectMode}
               activeColor={color}
-              colors={COLORS}
+              colors={activePalette}
+              radialTools={shortcutSettings.radialTools}
               hasSelection={selectedIds.length > 0}
               hasInkSelection={selectedObjects.some((o) => o.type === 'freehand')}
               canUndo={undoStack.length > 0}

@@ -10,6 +10,8 @@ export type ToolType =
   | 'select'
   | 'pan'
   | 'pen'
+  | 'highlighter'
+  | 'laser'
   | 'eraser'
   | 'point'
   | 'segment'
@@ -76,6 +78,7 @@ export interface FreehandObj extends BaseBoardObject {
   type: 'freehand';
   points: StrokePoint[];
   isPenPressure?: boolean;
+  isHighlighter?: boolean;
   minWidthRatio?: number;
   maxWidthRatio?: number;
 }

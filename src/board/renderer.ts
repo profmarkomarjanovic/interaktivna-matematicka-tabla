@@ -383,12 +383,16 @@ function renderSingleBoardObject(
   applyStrokeStyle(ctx, obj);
 
     if (obj.type === 'freehand') {
+      if (obj.isHighlighter) {
+        ctx.globalAlpha = (obj.opacity ?? 1) * 0.34;
+        ctx.lineWidth = Math.max(10, obj.width * 3.4);
+      }
       if (obj.points.length === 1) {
         ctx.beginPath();
-        ctx.arc(obj.points[0].x, obj.points[0].y, obj.width / 2, 0, Math.PI * 2);
+        ctx.arc(obj.points[0].x, obj.points[0].y, ctx.lineWidth / 2, 0, Math.PI * 2);
         ctx.fill();
       } else if (obj.points.length > 1) {
-        if (obj.isPenPressure) {
+        if (obj.isPenPressure && !obj.isHighlighter) {
           for (let i = 0; i < obj.points.length - 1; i++) {
             const p0 = obj.points[i];
             const p1 = obj.points[i + 1];
@@ -1064,7 +1068,8 @@ export function renderSelectionOverlay(
   marquee: { x: number; y: number; w: number; h: number } | null,
   guides: AlignmentGuide[],
   canvasWidth: number,
-  canvasHeight: number
+  canvasHeight: number,
+  lassoPts?: Vec2[] | null
 ) {
   ctx.save();
 
@@ -1100,6 +1105,24 @@ export function renderSelectionOverlay(
     ctx.lineWidth = 1.5;
     ctx.fillRect(sx, sy, sw, sh);
     ctx.strokeRect(sx, sy, sw, sh);
+  }
+
+  // Lasso selection polygon
+  if (lassoPts && lassoPts.length >= 2) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(lassoPts[0].x * cam.zoom + cam.x, lassoPts[0].y * cam.zoom + cam.y);
+    for (let i = 1; i < lassoPts.length; i++) {
+      ctx.lineTo(lassoPts[i].x * cam.zoom + cam.x, lassoPts[i].y * cam.zoom + cam.y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(124, 58, 237, 0.09)';
+    ctx.fill();
+    ctx.strokeStyle = '#7c3aed';
+    ctx.lineWidth = 1.75;
+    ctx.setLineDash([5, 4]);
+    ctx.stroke();
+    ctx.restore();
   }
 
   // Selection bounding box & handles
@@ -1221,5 +1244,82 @@ export function renderSnapIndicator(
     ctx.arc(sp.x, sp.y, 6, 0, Math.PI * 2);
   }
   ctx.stroke();
+  ctx.restore();
+}
+
+export interface LaserTrailPoint {
+  x: number;
+  y: number;
+  time: number;
+}
+
+export function renderLaserTrail(
+  ctx: CanvasRenderingContext2D,
+  points: LaserTrailPoint[],
+  laserColor: string,
+  cam: Camera,
+  now: number,
+  lifetimeMs = 1100
+) {
+  if (points.length === 0) return;
+  ctx.save();
+  ctx.translate(cam.x, cam.y);
+  ctx.scale(cam.zoom, cam.zoom);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  const baseWidth = 5 / cam.zoom;
+  if (points.length > 1) {
+    for (let i = 0; i < points.length - 1; i++) {
+      const p0 = points[i];
+      const p1 = points[i + 1];
+      const age = now - p1.time;
+      if (age >= lifetimeMs) continue;
+      const life = Math.max(0, 1 - age / lifetimeMs);
+      const alpha = life * life;
+
+      // Outer glow
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.strokeStyle = laserColor;
+      ctx.shadowColor = laserColor;
+      ctx.shadowBlur = 16;
+      ctx.lineWidth = Math.max(1 / cam.zoom, baseWidth * (0.35 + life * 0.9));
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.stroke();
+
+      // Inner bright core
+      ctx.globalAlpha = alpha * 0.95;
+      ctx.strokeStyle = '#ffffff';
+      ctx.shadowBlur = 4;
+      ctx.lineWidth = Math.max(0.6 / cam.zoom, baseWidth * 0.35 * life);
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.stroke();
+    }
+  }
+
+  // Glowing laser head
+  const head = points[points.length - 1];
+  const headAge = now - head.time;
+  if (headAge < lifetimeMs) {
+    const headLife = Math.max(0, 1 - headAge / lifetimeMs);
+    ctx.globalAlpha = headLife;
+    ctx.fillStyle = laserColor;
+    ctx.shadowColor = laserColor;
+    ctx.shadowBlur = 22;
+    ctx.beginPath();
+    ctx.arc(head.x, head.y, (6.5 / cam.zoom) * (0.6 + 0.4 * headLife), 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.shadowBlur = 6;
+    ctx.beginPath();
+    ctx.arc(head.x, head.y, (3 / cam.zoom) * (0.6 + 0.4 * headLife), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   ctx.restore();
 }

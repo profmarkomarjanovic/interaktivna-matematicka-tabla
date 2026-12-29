@@ -7,21 +7,60 @@ export type ShortcutActionId =
   | 'tool:select'
   | 'tool:pan'
   | 'tool:pen'
+  | 'tool:highlighter'
+  | 'tool:laser'
   | 'tool:eraser'
   | 'tool:point'
   | 'tool:segment'
   | 'tool:arrow'
+  | 'tool:angle'
   | 'tool:rectangle'
   | 'tool:circle'
+  | 'tool:ellipse'
   | 'tool:polygon'
+  | 'tool:dimension'
   | 'tool:text'
+  | 'tool:katex'
+  | 'color:0'
+  | 'color:1'
+  | 'color:2'
+  | 'color:3'
+  | 'color:4'
+  | 'color:5'
   | 'math-convert-or-open'
   | 'toggle-ruler';
+
+export const DEFAULT_CUSTOM_COLORS: string[] = [
+  '#0f172a',
+  '#2563eb',
+  '#dc2626',
+  '#16a34a',
+  '#d97706',
+  '#9333ea',
+];
+
+export const DEFAULT_RADIAL_TOOLS: ToolType[] = [
+  'select',
+  'pen',
+  'highlighter',
+  'laser',
+  'eraser',
+  'segment',
+  'arrow',
+  'rectangle',
+  'circle',
+  'text',
+  'katex',
+  'pan',
+];
 
 export interface ShortcutSettings {
   bindings: Record<ShortcutActionId, string>;
   penButtonAction: PenButtonAction;
   eraserHoldKey: string;
+  lassoHoldKey: string;
+  customColors: string[];
+  radialTools: ToolType[];
 }
 
 export const DEFAULT_SHORTCUT_BINDINGS: Record<ShortcutActionId, string> = {
@@ -29,14 +68,26 @@ export const DEFAULT_SHORTCUT_BINDINGS: Record<ShortcutActionId, string> = {
   'tool:select': 'Alt+V',
   'tool:pan': 'Alt+H',
   'tool:pen': 'Alt+P',
+  'tool:highlighter': 'Alt+W',
+  'tool:laser': 'Alt+Z',
   'tool:eraser': 'Alt+E',
   'tool:point': 'Alt+D',
   'tool:segment': 'Alt+L',
   'tool:arrow': 'Alt+A',
+  'tool:angle': 'Alt+U',
   'tool:rectangle': 'Alt+R',
   'tool:circle': 'Alt+C',
+  'tool:ellipse': 'Alt+O',
   'tool:polygon': 'Alt+G',
+  'tool:dimension': 'Alt+I',
   'tool:text': 'Alt+T',
+  'tool:katex': 'Alt+F',
+  'color:0': 'Alt+1',
+  'color:1': 'Alt+2',
+  'color:2': 'Alt+3',
+  'color:3': 'Alt+4',
+  'color:4': 'Alt+5',
+  'color:5': 'Alt+6',
   'math-convert-or-open': 'Alt+M',
   'toggle-ruler': 'Alt+K',
 };
@@ -45,6 +96,9 @@ export const DEFAULT_SHORTCUT_SETTINGS: ShortcutSettings = {
   bindings: { ...DEFAULT_SHORTCUT_BINDINGS },
   penButtonAction: 'radial-empty',
   eraserHoldKey: 'Control',
+  lassoHoldKey: 'Shift',
+  customColors: [...DEFAULT_CUSTOM_COLORS],
+  radialTools: [...DEFAULT_RADIAL_TOOLS],
 };
 
 const STORAGE_KEY = 'interaktivna-tabla-shortcuts-v1';
@@ -138,9 +192,20 @@ export function loadShortcutSettings(): ShortcutSettings {
         bindings: { ...DEFAULT_SHORTCUT_BINDINGS },
         penButtonAction: 'radial-empty',
         eraserHoldKey: DEFAULT_SHORTCUT_SETTINGS.eraserHoldKey,
+        lassoHoldKey: DEFAULT_SHORTCUT_SETTINGS.lassoHoldKey,
+        customColors: [...DEFAULT_CUSTOM_COLORS],
+        radialTools: [...DEFAULT_RADIAL_TOOLS],
       };
     }
     const parsed = JSON.parse(raw) as Partial<ShortcutSettings>;
+    const customColors =
+      Array.isArray(parsed.customColors) && parsed.customColors.length >= 6
+        ? parsed.customColors.slice(0, 6).map((c, i) => (typeof c === 'string' && c.startsWith('#') ? c : DEFAULT_CUSTOM_COLORS[i]))
+        : [...DEFAULT_CUSTOM_COLORS];
+    const radialTools =
+      Array.isArray(parsed.radialTools) && parsed.radialTools.length > 0
+        ? (parsed.radialTools.filter((t) => typeof t === 'string') as ToolType[])
+        : [...DEFAULT_RADIAL_TOOLS];
     return {
       bindings: {
         ...DEFAULT_SHORTCUT_BINDINGS,
@@ -157,12 +222,21 @@ export function loadShortcutSettings(): ShortcutSettings {
         typeof parsed.eraserHoldKey === 'string'
           ? parsed.eraserHoldKey
           : DEFAULT_SHORTCUT_SETTINGS.eraserHoldKey,
+      lassoHoldKey:
+        typeof parsed.lassoHoldKey === 'string'
+          ? parsed.lassoHoldKey
+          : DEFAULT_SHORTCUT_SETTINGS.lassoHoldKey,
+      customColors,
+      radialTools,
     };
   } catch {
     return {
       bindings: { ...DEFAULT_SHORTCUT_BINDINGS },
       penButtonAction: 'radial-empty',
       eraserHoldKey: DEFAULT_SHORTCUT_SETTINGS.eraserHoldKey,
+      lassoHoldKey: DEFAULT_SHORTCUT_SETTINGS.lassoHoldKey,
+      customColors: [...DEFAULT_CUSTOM_COLORS],
+      radialTools: [...DEFAULT_RADIAL_TOOLS],
     };
   }
 }

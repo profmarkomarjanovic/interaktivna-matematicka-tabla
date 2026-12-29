@@ -1,30 +1,26 @@
 import React, { useEffect } from 'react';
 import {
-  ArrowUpRight,
-  Circle,
   Copy,
-  Eraser,
-  Hand,
-  MousePointer2,
-  Pen,
   Redo2,
+  Settings,
   Sigma,
-  Square,
   Trash2,
-  Type,
   Undo2,
   X,
 } from 'lucide-react';
+import { DEFAULT_RADIAL_TOOLS } from '../board/shortcuts';
 import { ToolType } from '../board/types';
 import { Translations } from '../i18n';
-import { SegmentIcon } from './SegmentIcon';
+import { ToolIcon } from './ToolIcons';
 
 interface RadialMenuProps {
   x: number;
   y: number;
   activeTool: ToolType;
+  selectMode?: 'lasso' | 'rect';
   activeColor: string;
   colors: string[];
+  radialTools?: ToolType[];
   hasSelection: boolean;
   hasInkSelection: boolean;
   canUndo: boolean;
@@ -41,18 +37,34 @@ interface RadialMenuProps {
   onClose: () => void;
 }
 
-interface RadialToolItem {
-  tool: ToolType;
-  label: string;
-  icon: React.ReactNode;
-}
+const TOOL_TITLES: Record<ToolType, string> = {
+  select: 'Izbor / Laso',
+  pan: 'Ruka / Pomeranje',
+  pen: 'Olovka',
+  highlighter: 'Marker (Highlighter)',
+  laser: 'Laserski pokazivač',
+  eraser: 'Gumica',
+  point: 'Tačka',
+  segment: 'Duž / Prava',
+  arrow: 'Vektor / Strelica',
+  angle: 'Ugao',
+  circle: 'Kružnica',
+  ellipse: 'Elipsa',
+  rectangle: 'Pravougaonik',
+  polygon: 'Mnogougao',
+  dimension: 'Kota / Dimenzija',
+  text: 'Tekst',
+  katex: 'Formula (Σ)',
+};
 
 export const RadialMenu: React.FC<RadialMenuProps> = ({
   x,
   y,
   activeTool,
+  selectMode = 'lasso',
   activeColor,
   colors,
+  radialTools,
   hasSelection,
   hasInkSelection,
   canUndo,
@@ -80,25 +92,13 @@ export const RadialMenu: React.FC<RadialMenuProps> = ({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose]);
 
-  const items: RadialToolItem[] = [
-    { tool: 'select', label: t.select.split(' ')[0], icon: <MousePointer2 className="w-4 h-4" /> },
-    { tool: 'pen', label: t.pen.split(' ')[0], icon: <Pen className="w-4 h-4" /> },
-    { tool: 'eraser', label: t.eraser.split(' ')[0], icon: <Eraser className="w-4 h-4" /> },
-    { tool: 'segment', label: t.segment.split(' ')[0], icon: <SegmentIcon className="w-4 h-4" /> },
-    { tool: 'arrow', label: t.arrow.split(' ')[0], icon: <ArrowUpRight className="w-4 h-4" /> },
-    { tool: 'rectangle', label: t.rectangle.split(' ')[0], icon: <Square className="w-4 h-4" /> },
-    { tool: 'circle', label: t.circle.split(' ')[0], icon: <Circle className="w-4 h-4" /> },
-    { tool: 'text', label: t.text.split(' ')[0], icon: <Type className="w-4 h-4" /> },
-    { tool: 'katex', label: 'Σ', icon: <Sigma className="w-4 h-4" /> },
-    { tool: 'pan', label: t.pan.split(' ')[0], icon: <Hand className="w-4 h-4" /> },
-  ];
-
-  const radius = 104;
+  const tools = radialTools && radialTools.length > 0 ? radialTools : DEFAULT_RADIAL_TOOLS;
+  const radius = tools.length > 12 ? 124 : tools.length > 9 ? 110 : 96;
   const pad = radius + 48;
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
   const cx = Math.max(pad, Math.min(vw - pad, x));
-  const cy = Math.max(pad, Math.min(vh - pad - 36, y));
+  const cy = Math.max(pad, Math.min(vh - pad - 42, y));
 
   return (
     <div
@@ -121,8 +121,8 @@ export const RadialMenu: React.FC<RadialMenuProps> = ({
         {/* Subtle radial ring backdrop */}
         <div
           style={{
-            width: radius * 2 + 56,
-            height: radius * 2 + 56,
+            width: radius * 2 + 54,
+            height: radius * 2 + 54,
             transform: 'translate(-50%, -50%)',
           }}
           className="rounded-full bg-white/85 backdrop-blur-md border border-slate-200/90 shadow-2xl pointer-events-auto"
@@ -217,20 +217,21 @@ export const RadialMenu: React.FC<RadialMenuProps> = ({
           )}
         </div>
 
-        {/* Radial Tool Buttons */}
-        {items.map((item, idx) => {
-          const angle = (idx / items.length) * Math.PI * 2 - Math.PI / 2;
+        {/* Icons-only Radial Tool Buttons */}
+        {tools.map((tool, idx) => {
+          const angle = (idx / tools.length) * Math.PI * 2 - Math.PI / 2;
           const ix = Math.cos(angle) * radius;
           const iy = Math.sin(angle) * radius;
-          const isActive = activeTool === item.tool;
+          const isActive = activeTool === tool;
 
           return (
             <button
-              key={item.tool}
+              key={tool}
               type="button"
-              title={item.label}
+              title={TOOL_TITLES[tool] ?? tool}
+              aria-label={TOOL_TITLES[tool] ?? tool}
               onClick={() => {
-                onSelectTool(item.tool);
+                onSelectTool(tool);
                 onClose();
               }}
               style={{
@@ -238,33 +239,31 @@ export const RadialMenu: React.FC<RadialMenuProps> = ({
                 top: iy,
                 transform: 'translate(-50%, -50%)',
               }}
-              className={`absolute w-11 h-11 rounded-full flex flex-col items-center justify-center gap-0.5 border shadow-md transition-transform hover:scale-110 active:scale-95 ${
+              className={`absolute w-10 h-10 rounded-full flex items-center justify-center border shadow-md transition-transform hover:scale-112 active:scale-95 ${
                 isActive
                   ? 'bg-blue-600 text-white border-blue-700 ring-2 ring-blue-300'
                   : 'bg-white text-slate-700 border-slate-200 hover:bg-blue-50 hover:text-blue-700'
               }`}
             >
-              {item.icon}
-              <span className="text-[9px] font-semibold leading-none max-w-[38px] truncate">
-                {item.label}
-              </span>
+              <ToolIcon tool={tool} selectMode={selectMode} className="w-4.5 h-4.5" />
             </button>
           );
         })}
 
-        {/* Quick Color Strip + Shortcut Settings link below ring */}
+        {/* Quick Color Strip + Customize Ring Icon */}
         <div
           style={{
             left: 0,
-            top: radius + 44,
+            top: radius + 42,
             transform: 'translate(-50%, 0)',
           }}
           className="absolute flex items-center gap-1.5 bg-white/95 backdrop-blur-md border border-slate-200 rounded-full px-2.5 py-1.5 shadow-lg"
         >
-          {colors.slice(0, 6).map((c) => (
+          {colors.slice(0, 6).map((c, idx) => (
             <button
-              key={c}
+              key={`${c}-${idx}`}
               type="button"
+              title={`Boja ${idx + 1}`}
               onClick={() => {
                 onSelectColor(c);
                 onClose();
@@ -282,10 +281,11 @@ export const RadialMenu: React.FC<RadialMenuProps> = ({
               onClose();
               onOpenShortcuts();
             }}
-            title={t.shortcutsTitle}
-            className="px-2 py-0.5 rounded-full text-[11px] font-semibold text-slate-600 hover:bg-slate-100 transition whitespace-nowrap"
+            title="Prilagodi kružni meni, boje i prečice"
+            aria-label="Prilagodi kružni meni, boje i prečice"
+            className="w-6 h-6 rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-100 transition"
           >
-            ⚙ {t.shortcutsTitle.split(' ')[0]}
+            <Settings className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>

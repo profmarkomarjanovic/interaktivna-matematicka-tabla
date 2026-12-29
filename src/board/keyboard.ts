@@ -85,6 +85,10 @@ export function resolveKeyAction(
       if (matchesCombo(e, combo)) {
         if (id === 'math-convert-or-open') return { type: 'math-convert-or-open' };
         if (id === 'toggle-ruler') return { type: 'toggle-ruler' };
+        if (id.startsWith('color:')) {
+          const idx = Number(id.slice(6));
+          if (Number.isInteger(idx) && idx >= 0) return { type: 'color', colorIndex: idx };
+        }
         const tool = shortcutActionToTool(id);
         if (tool) return { type: 'tool', tool };
       }
@@ -105,7 +109,7 @@ export function resolveKeyAction(
     if (lower === 'g' && !e.shiftKey) return { type: 'group' };
     if (lower === 'g' && e.shiftKey) return { type: 'ungroup' };
     if (lower === 'm' && e.shiftKey) return { type: 'math-convert-or-open' };
-    if (e.key >= '1' && e.key <= '5') return { type: 'color', colorIndex: Number(e.key) - 1 };
+    if (e.key >= '1' && e.key <= '6') return { type: 'color', colorIndex: Number(e.key) - 1 };
     if (e.key === '[') return { type: 'width', widthDelta: -1 };
     if (e.key === ']') return { type: 'width', widthDelta: 1 };
     return { type: 'none' };

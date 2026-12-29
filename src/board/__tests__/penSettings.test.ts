@@ -5,6 +5,8 @@ import {
   DEFAULT_PEN_TABLET_SETTINGS,
   stabilizePoint,
 } from '../penSettings';
+import { lassoIntersects, pointInPolygon } from '../geometry';
+import { BoardObject } from '../types';
 
 describe('penSettings', () => {
   it('applies deadzone and maxCap before linear mapping', () => {
@@ -68,5 +70,38 @@ describe('penSettings', () => {
     expect(smoothed.x).toBeLessThan(20);
     expect(smoothed.y).toBeGreaterThan(10);
     expect(smoothed.y).toBeLessThan(30);
+  });
+
+  it('selects objects inside a freehand lasso polygon', () => {
+    const lasso = [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 100 },
+      { x: 0, y: 100 },
+    ];
+    expect(pointInPolygon({ x: 50, y: 50 }, lasso)).toBe(true);
+    expect(pointInPolygon({ x: 150, y: 50 }, lasso)).toBe(false);
+
+    const insideStroke: BoardObject = {
+      id: 'f1',
+      type: 'freehand',
+      color: '#000',
+      width: 2,
+      points: [
+        { x: 20, y: 20 },
+        { x: 60, y: 60 },
+      ],
+    };
+    const outsidePoint: BoardObject = {
+      id: 'p1',
+      type: 'point',
+      color: '#000',
+      width: 2,
+      x: 200,
+      y: 200,
+    };
+
+    expect(lassoIntersects(lasso, insideStroke)).toBe(true);
+    expect(lassoIntersects(lasso, outsidePoint)).toBe(false);
   });
 });

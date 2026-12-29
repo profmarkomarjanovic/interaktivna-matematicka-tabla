@@ -786,6 +786,91 @@ export function marqueeIntersects(
   );
 }
 
+function getObjectLassoSamplePoints(obj: BoardObject): Vec2[] {
+  const b = getObjectBounds(obj);
+  const center = { x: b.cx, y: b.cy };
+  switch (obj.type) {
+    case 'point':
+      return [{ x: obj.x, y: obj.y }];
+    case 'segment':
+    case 'dimension':
+      return [
+        { x: obj.x1, y: obj.y1 },
+        { x: (obj.x1 + obj.x2) / 2, y: (obj.y1 + obj.y2) / 2 },
+        { x: obj.x2, y: obj.y2 },
+      ];
+    case 'freehand': {
+      const step = Math.max(1, Math.floor(obj.points.length / 24));
+      const pts: Vec2[] = [];
+      for (let i = 0; i < obj.points.length; i += step) {
+        pts.push({ x: obj.points[i].x, y: obj.points[i].y });
+      }
+      if (obj.points.length > 0) {
+        const last = obj.points[obj.points.length - 1];
+        pts.push({ x: last.x, y: last.y });
+      }
+      return pts;
+    }
+    case 'polyline':
+    case 'polygon':
+      return [...obj.points, center];
+    case 'circle':
+      return [
+        center,
+        { x: obj.cx + obj.r, y: obj.cy },
+        { x: obj.cx - obj.r, y: obj.cy },
+        { x: obj.cx, y: obj.cy + obj.r },
+        { x: obj.cx, y: obj.cy - obj.r },
+      ];
+    case 'ellipse':
+      return [
+        center,
+        { x: obj.cx + obj.rx, y: obj.cy },
+        { x: obj.cx - obj.rx, y: obj.cy },
+        { x: obj.cx, y: obj.cy + obj.ry },
+        { x: obj.cx, y: obj.cy - obj.ry },
+      ];
+    case 'rectangle':
+    case 'image':
+    case 'text':
+    case 'angle':
+      return [
+        center,
+        { x: b.x, y: b.y },
+        { x: b.x + b.w, y: b.y },
+        { x: b.x + b.w, y: b.y + b.h },
+        { x: b.x, y: b.y + b.h },
+      ];
+  }
+}
+
+export function lassoIntersects(lassoPts: Vec2[], obj: BoardObject): boolean {
+  if (obj.visible === false || lassoPts.length < 3) return false;
+  // Quick bounding-box reject
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of lassoPts) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const b = getObjectBounds(obj);
+  if (b.x + b.w < minX || b.x > maxX || b.y + b.h < minY || b.y > maxY) {
+    return false;
+  }
+  const samples = getObjectLassoSamplePoints(obj);
+  if (samples.some((pt) => pointInPolygon(pt, lassoPts))) {
+    return true;
+  }
+  // Handle case where a small lasso is drawn entirely inside a large object's bounds
+  return lassoPts.some(
+    (lp) => lp.x >= b.x && lp.x <= b.x + b.w && lp.y >= b.y && lp.y <= b.y + b.h
+  );
+}
+
 export function translateObject(obj: BoardObject, dx: number, dy: number): BoardObject {
   const eraseStrokes = obj.eraseStrokes?.map((es) => ({
     ...es,
